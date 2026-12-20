@@ -1,0 +1,274 @@
+Y-AGENT LICENSE
+Version 1.0
+
+Copyright (c) 2026 Y Communications Corp. All rights reserved.
+
+This Y-Agent License, version 1.0 (the "License"), is an agreement between
+you and Y Communications Corp. ("Y Communications", "we" or "us"). It
+governs your use, reproduction, modification and distribution of the
+Y-Agent SDK. By using, copying, modifying or distributing any part of the
+SDK, you accept this License. If you do not accept it, do not use, copy,
+modify or distribute the SDK.
+
+If you accept this License on behalf of a company or other organization,
+you represent that you have the authority to bind it, and "you" refers to
+that organization.
+
+The current text of this License is published at:
+    https://y-communications.com/licenses/Y-Agent-License-1.0.html
+
+
+1. DEFINITIONS
+
+"SDK" means the Y-Agent SDK as made available by Y Communications,
+including the Source Code, the Agent Binaries and the Documentation, and
+any updates to them that Y Communications provides under this License.
+
+"Y Network" means the Y Communicator applications, the Y-node relay
+network operated by Y Communications, and the Y Agent service through
+which they exchange end-to-end encrypted Y sessions.
+
+"Source Code" means the parts of the SDK provided in source form, such as
+source and header files, scripts, installers, build files, configuration
+examples, profiles and schemas, other than the Documentation. The programs
+in the SDK's bin/ directory other than the Agent Binaries (y-run,
+y-llm-bridge, y-agent-receptacle and y-template, with an .exe extension on
+Windows) are built from Source Code included in the SDK and are licensed
+as Source Code in binary form.
+
+"Agent Binaries" means the prebuilt yagentd and yagent programs
+(yagentd.exe and yagent.exe on Windows). They are provided in binary form
+only; their source code is not part of the SDK.
+
+"Documentation" means the README files and the documents in the docs/
+directories of the SDK.
+
+"Covered Work" means the Source Code, and any work in source or binary
+form that contains, or is derived from, all or part of the Source Code,
+including your modifications of it.
+
+"Third-Party Software" means software, libraries, packages and services
+that Y Communications does not own and that the SDK includes, downloads
+or uses, as described in Section 6.
+
+"Network Credentials" means the credentials that Y Communications issues
+to authorize access to the Y Network.
+
+
+2. SOURCE CODE
+
+2.1 License grant. Subject to the terms of this License, including the
+conditions in Sections 2.2 to 2.5, Y Communications grants you a
+worldwide, royalty-free, non-exclusive license to use, copy, modify,
+prepare derivative works of and distribute the Source Code and Covered
+Works, in source or binary form, with or without modification.
+
+2.2 Use with the Y Network only. You may use a Covered Work, and allow
+others to use it, only with the Y Network. A Covered Work is used with the
+Y Network when it communicates through the Y Network, or runs as part of,
+or extends, software that does, such as a plugin of a yagentd daemon that
+is connected to the Y Network. You may use a Covered Work together with
+other software and services, such as language models, APIs, MCP servers
+and terminal programs, but not with any other relay network, messaging
+service or transport in place of the Y Network.
+
+2.3 Distribution in source form. If you distribute a Covered Work in
+source form, you must keep the copyright notice at the top of each file,
+the COPYRIGHT file and this License (the LICENSE file) with it, and you
+must not remove or alter any copyright, license or attribution notice in
+it.
+
+2.4 Distribution in binary form. If you distribute a Covered Work in
+binary form, you must reproduce the COPYRIGHT notice in the documentation
+or other materials that accompany the distribution.
+
+2.5 Your own terms. You may license your own modifications and additions
+under terms of your choice, provided that those terms do not permit the
+use of a Covered Work other than with the Y Network, and that your use and
+distribution of Covered Works otherwise comply with this License.
+
+2.6 Recipients. Each person who receives the SDK or a Covered Work,
+directly or indirectly, receives a license to it from Y Communications
+under this License.
+
+
+3. AGENT BINARIES
+
+3.1 License grant. Subject to the terms of this License, Y Communications
+grants you a worldwide, royalty-free, non-exclusive license to install and
+run the Agent Binaries for use with the Y Network, and to distribute them,
+only in the unmodified form in which Y Communications provides them, as
+part of the SDK or of a Covered Work.
+
+3.2 Restrictions. The Agent Binaries are proprietary to Y Communications.
+You may not:
+
+  a. modify, adapt or translate them, or create derivative works of them;
+  b. reverse engineer, decompile or disassemble them, or otherwise attempt
+     to derive their source code, except to the extent that applicable law
+     expressly permits it despite this restriction;
+  c. distribute them other than as permitted by Section 3.1; or
+  d. remove or alter any copyright, license or other notice in them.
+
+3.3 Licensed, not sold. The Agent Binaries are licensed to you, not sold.
+
+
+4. DOCUMENTATION
+
+Subject to the terms of this License, you may copy, modify and distribute
+the Documentation together with the SDK or with a Covered Work, provided
+that you keep the copyright notices it contains.
+
+
+5. NETWORK ACCESS
+
+5.1 This License covers the SDK only. It does not grant access to the
+Y Network or to any other service of Y Communications. Access to the
+Y Network requires valid Network Credentials and is governed by the
+Y Communications Terms of Use, published at
+https://y-communications.com/terms.html.
+
+5.2 Distributing the SDK or a Covered Work does not extend your Network
+Credentials to anyone else. Do not include your Network Credentials in
+anything you distribute. Each person or organization that runs a Covered
+Work needs its own access to the Y Network.
+
+5.3 The suspension, revocation or expiry of Network Credentials does not
+by itself terminate this License.
+
+
+6. THIRD-PARTY SOFTWARE
+
+The SDK includes, downloads or uses Third-Party Software, such as
+libraries compiled into some of the programs in bin/, libraries that its
+build files download, and the Python packages that the y-news and handler
+installers place in a virtual environment. Third-Party Software is
+licensed by its owners under their own terms, not under this License, and
+you must comply with those terms. Nothing in this License restricts any
+right that an open-source license grants you in Third-Party Software.
+Language models, APIs, MCP servers and other services that you connect to
+the SDK are subject to the terms of their providers.
+
+
+7. NAMES AND TRADEMARKS
+
+This License grants no right to use the names, logos or trademarks of
+Y Communications, including "Y Communications", "Y Communicator" and
+"Y-Agent", except to state accurately that a work is used with the
+Y Network and to reproduce the notices that this License requires. You
+may not suggest that Y Communications sponsors or endorses a Covered Work
+or your use of the SDK.
+
+
+8. OWNERSHIP
+
+Y Communications and its licensors own the SDK and all intellectual
+property rights in it. Subject to those rights, you own the modifications
+and original works that you create. All rights not expressly granted in
+this License are reserved by Y Communications.
+
+
+9. PRIVACY
+
+The SDK runs on computers that you control. The information that
+Y Communications handles when the SDK connects to the Y Network, and when
+you request Network Credentials, is described in the Y Communications
+Privacy Policy, published at https://y-communications.com/privacy.html.
+If you distribute or operate a Covered Work for others, you are
+responsible for how it handles their information, including any notices
+and consents that applicable law requires.
+
+
+10. EXPORT CONTROL
+
+The SDK contains cryptographic software. You must comply with the export
+control, sanctions and import laws and regulations that apply to your use
+and distribution of the SDK and of Covered Works.
+
+
+11. TERMINATION
+
+11.1 This License remains in effect until it is terminated. Your rights
+under it terminate automatically if you fail to comply with any of its
+terms.
+
+11.2 When your rights terminate, you must stop using, copying, modifying
+and distributing the SDK and Covered Works, and delete the copies of them
+that are in your possession or control.
+
+11.3 The termination of your rights does not terminate the license of
+anyone who received the SDK or a Covered Work from you before the
+termination, as long as they comply with this License.
+
+11.4 Sections 1, 3.2, 3.3, 7, 8 and 10 to 16 survive termination.
+
+
+12. DISCLAIMER OF WARRANTY
+
+THE SDK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NONINFRINGEMENT.
+Y COMMUNICATIONS DOES NOT WARRANT THAT THE SDK WILL OPERATE WITHOUT
+INTERRUPTION OR ERROR, THAT IT IS SECURE IN EVERY CIRCUMSTANCE, OR THAT IT
+WILL DETECT OR PREVENT ANY ACTION TAKEN BY A PROGRAM, AGENT OR TOOL THAT
+YOU CONNECT TO IT. YOU ARE RESPONSIBLE FOR THE PROGRAMS YOU RUN AND THE
+PERMISSIONS YOU GRANT THROUGH THE SDK.
+
+
+13. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL
+Y COMMUNICATIONS OR ITS LICENSORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, INCLUDING ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY OR CONSEQUENTIAL DAMAGES, OR DAMAGES FOR LOSS OF DATA, PROFITS,
+BUSINESS OR GOODWILL, WHETHER IN AN ACTION OF CONTRACT, TORT (INCLUDING
+NEGLIGENCE) OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SDK OR THE USE OF OR OTHER DEALINGS IN THE SDK, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGES. NOTHING IN THIS LICENSE EXCLUDES OR LIMITS
+LIABILITY THAT CANNOT BE EXCLUDED OR LIMITED UNDER APPLICABLE LAW.
+
+
+14. U.S. GOVERNMENT END USERS
+
+The SDK is "commercial computer software" and its Documentation is
+"commercial computer software documentation", as those terms are used in
+48 C.F.R. 12.212 and 48 C.F.R. 227.7202. U.S. Government end users
+acquire them with only the rights set out in this License.
+
+
+15. GENERAL
+
+15.1 Entire agreement. This License is the entire agreement between you
+and Y Communications regarding the SDK, unless you have a separate written
+agreement with Y Communications that covers the SDK, which prevails where
+the two conflict. The Terms of Use govern your access to the Y Network and
+to other services of Y Communications; where they and this License
+conflict regarding the SDK, this License prevails.
+
+15.2 COPYRIGHT notice. The COPYRIGHT file in the SDK summarizes this
+License. Where the two differ, this License prevails.
+
+15.3 Severability. If any provision of this License is held to be
+unenforceable, it will be enforced to the maximum extent permissible, and
+the remaining provisions will remain in effect.
+
+15.4 No waiver. A failure or delay in enforcing any provision of this
+License is not a waiver of that provision or of any right under it.
+
+15.5 Assignment. You may not assign or transfer this License or your
+rights under it, except that recipients of the SDK or of a Covered Work
+receive their own license as described in Section 2.6. Y Communications
+may assign this License.
+
+
+16. VERSIONS OF THIS LICENSE
+
+Y Communications may publish revised or new versions of this License, each
+with its own version number. Each release of the SDK identifies the
+version of this License that applies to it. You may continue to use,
+modify and distribute a release under the version of this License with
+which it was provided. A new version does not apply to an earlier release
+unless you choose to accept it.
+
+
+Questions about this License: support@y-communications.com
