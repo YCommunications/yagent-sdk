@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ycomm.example/y-agent-receptacle/handler.schema.json",
+  "title": "y-agent-receptacle handler manifest",
+  "description": "Drop-in handler manifest for the y-agent-receptacle. One file per handler dir, conventionally named handler.json. Loaded by the receptacle from <config-dir>/handlers.d/*/handler.json on startup.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifest_version", "name", "transport"],
+  "properties": {
+    "manifest_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version. Must be 1."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Unique handler identifier. Peers select this server by name."
+    },
+    "description": {
+      "type": "string",
+      "description": "One-line human summary."
+    },
+    "language": {
+      "type": "string",
+      "description": "Informational implementation language hint (e.g. python, c++, node)."
+    },
+    "transport": {
+      "type": "string",
+      "enum": ["stdio", "http"],
+      "description": "Wire transport between the receptacle and this MCP server."
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How to spawn the server. Required for stdio. Optional for http (omit if the operator runs the server out-of-band).",
+      "required": ["argv"],
+      "properties": {
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "Process argv. First element is the executable. Template vars expanded."
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Environment overrides. Values may use template vars; ${VAR}/${VAR:-default} only reads names listed in config.allowed_passthrough_vars."
+        }
+      }
+    },
+    "url": {
+      "type": "string",
+      "description": "HTTP endpoint for transport=http. Template vars expanded."
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Reserved. The loader does not use it.",
+      "properties": {
+        "url": { "type": "string" },
+        "startup_timeout": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The Python environment. ${PYTHON} resolution uses venv; setup_handler.py uses venv, requirements_file and import_probe.",
+      "properties": {
+        "python": {
+          "type": "string",
+          "description": "PEP 440 version range, e.g. '>=3.10'."
+        },
+        "venv": {
+          "type": "string",
+          "description": "Relative venv path (e.g. '.venv'). If <HANDLER_DIR>/<venv>/bin/python3 exists, ${PYTHON} resolves there."
+        },
+        "import_probe": {
+          "type": "string",
+          "description": "Module that setup_handler.py imports to check the environment (default mcp.server.fastmcp, also for a bare mcp)."
+        },
+        "requirements_file": {
+          "type": "string",
+          "description": "Path (relative to HANDLER_DIR) to the pip requirements file that setup_handler.py installs (default requirements.txt)."
+        }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "description": "Informational catalog of tools the upstream server exposes. Not used for gating.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "tool_allowlist": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Deny-by-default ceiling for tools/call. Empty ⇒ no allowlist (all tools the server claims are reachable, subject to denylist)."
+    },
+    "tool_denylist": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Always-denied tools. Wins over allowlist."
+    },
+    "enabled_by_default": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether the receptacle should load this handler if config.handlers.<name>.enabled is unset."
+    }
+  },
+  "allOf": [
+    {
+      "if":   { "properties": { "transport": { "const": "stdio" } } },
+      "then": { "required": ["command"] }
+    },
+    {
+      "if":   { "properties": { "transport": { "const": "http" } } },
+      "then": {
+        "anyOf": [
+          { "required": ["command"] },
+          { "required": ["url"] }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "manifest_version": 1,
+  "name":             "{{NAME}}",
+  "description":      "{{DESCRIPTION}}",
+  "language":         "c++",
+  "transport":        "http",
+  "command": {
+    "argv": ["${HANDLER_DIR}/build/{{NAME}}_mcp", "--port", "8731"]
+  },
+  "url": "http://127.0.0.1:8731/mcp",
+  "health": {
+    "url":             "http://127.0.0.1:8731/healthz",
+    "startup_timeout": 5
+  },
+  "tools": [
+    { "name": "echo", "description": "Returns the input text verbatim." }
+  ],
+  "tool_allowlist":     ["echo"],
+  "enabled_by_default": true
+}

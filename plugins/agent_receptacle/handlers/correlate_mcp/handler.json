@@ -1,0 +1,29 @@
+{
+  "manifest_version": 1,
+  "name": "correlate",
+  "description": "News↔price correlation + headline sentiment (lexicon default; FinBERT optional).",
+  "language": "python",
+  "transport": "stdio",
+  "command": {
+    "argv": [
+      "${PYTHON}",
+      "${HANDLER_DIR}/server.py"
+    ]
+  },
+  "requirements": {
+    "python": ">=3.10",
+    "venv": ".venv",
+    "import_probe": "mcp",
+    "requirements_file": "requirements.txt"
+  },
+  "tools": [
+    {
+      "name": "explain",
+      "description": "Lagged-Pearson correlation between headlines and price moves."
+    }
+  ],
+  "tool_allowlist": [
+    "explain"
+  ],
+  "enabled_by_default": true
+}

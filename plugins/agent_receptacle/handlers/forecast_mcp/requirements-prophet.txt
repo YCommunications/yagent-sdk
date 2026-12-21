@@ -1,0 +1,5 @@
+# Prophet backend — opt-in. Pulls a Stan toolchain on first install
+# (~5 min, large download). Default backend is naive; set
+# FORECAST_BACKEND=prophet to switch.
+-r requirements.txt
+prophet>=1.1.5

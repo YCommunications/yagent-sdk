@@ -1,0 +1,24 @@
+[Unit]
+Description=Y Agent LLM bridge plugin
+After=network.target
+# Best-effort: start after yagentd if present. The plugin client retries
+# until the daemon socket appears, so ordering is a convenience, not a
+# correctness requirement.
+Wants=yagentd.service
+After=yagentd.service
+
+[Service]
+Type=simple
+@USER_DIRECTIVE@
+ExecStart=@BIN_DIR@/y-llm-bridge --config @CONFIG_PATH@ --prompts @PROMPTS_PATH@
+Restart=on-failure
+RestartSec=2
+
+Environment=YAGENT_SOCKET=@YAGENT_SOCKET@
+Environment=YAGENTD_PLUGIN_SOCKET=@YAGENTD_PLUGIN_SOCKET@
+
+StandardOutput=append:@LOG_DIR@/y-llm-bridge.out.log
+StandardError=append:@LOG_DIR@/y-llm-bridge.err.log
+
+[Install]
+WantedBy=@WANTED_BY@

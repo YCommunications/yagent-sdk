@@ -1,19 +1,24 @@
 # Y-Agent SDK
 
-Control a shell or coding agent from your phone, or connect agents on two
-computers. The local service (`yagentd`) pairs with
+The Y-Agent SDK allows you to connects AI agents, LLMs, MCP Servers, CLI
+tools and control them remotely. The local service (`yagentd`) pairs with
 [Y Communicator app](https://y-communications.com/download.html) or another
 agent over an end-to-end encrypted Y Network session. No public port or server
 of your own is needed. You can also pair devices and run terminal programs
-from the **Y-Agent Console** in your browser or the `yagent` CLI.
+from the **Y-Agent Console** in your browser or the `yagent` tool. All traffic is
+post-quantum end-to-end encrypted and no user account is required.
 
-**Editable samples.** The SDK includes source code under `plugins/` for you
+**Plugin Source Code.** The SDK includes source code under `plugins/` for you
 to run, study and modify: the LLM bridge (`llm_bridge`) connects a model,
 y-news exposes local tools through the Model Context Protocol (MCP), and
 the Data Vault (`agent_receptacle`) shares tools with another agent.
 All three are optional.
 
 ## Releases
+
+**To use the SDK, download a release archive which includes installers,
+service and plugin binaries, and the SDK Console. This repository 
+ holds the same source code for editing and building yagent plugins.**
 
 The latest release of the Y-Agent SDK can be found on the Releases page on GitHub.
 

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent (per-user) for y-llm-bridge.
+  Rendered by scripts/install.sh — placeholders @VAR@ are substituted.
+
+  Lives at: ~/Library/LaunchAgents/com.ycomm.y-llm-bridge.plist
+  Loaded with: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/...
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ycomm.y-llm-bridge</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@BIN_DIR@/y-llm-bridge</string>
+        <string>--config</string>
+        <string>@CONFIG_PATH@</string>
+        <string>--prompts</string>
+        <string>@PROMPTS_PATH@</string>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>@PATH_VAR@</string>
+           <!-- Mirror the daemon CLI + plugin socket overrides from the shell
+               used to render this plist. YAGENT_SOCKET is primarily for
+               helper tooling around the bridge; YAGENTD_PLUGIN_SOCKET is what
+               the PluginClient consumes directly. -->
+           <key>YAGENT_SOCKET</key>
+           <string>@YAGENT_SOCKET@</string>
+        <key>YAGENTD_PLUGIN_SOCKET</key>
+        <string>@YAGENTD_PLUGIN_SOCKET@</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>@LOG_DIR@/y-llm-bridge.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@LOG_DIR@/y-llm-bridge.err.log</string>
+
+    <key>WorkingDirectory</key>
+    <string>@DATA_DIR@</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

@@ -1,0 +1,72 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "codex",
+  "version": "1.1.0",
+  "description": "OpenAI Codex CLI. Each prompt can span several lines. Command, file, network and permission approvals, questions and list menus become cards. Questions Codex asks without waiting get one card each and are answered with one message. Review incomplete menus on the computer. The live screen shows edit previews and errors. /screen hide hides it and /stop sends Esc. The profile overrides Codex's notify command for this run only to deliver final answers.",
+  "tested_agents": [
+    "codex-cli 0.178.0 on macOS with a local Responses API simulator. Command and file approvals, permission requests, numbered questions, questions asked during a turn, the model, permission and plan menus, clipping, multiline input and turn notifications checked in a terminal. Network approval and the usage-limit menu covered by screen fixtures. Linux and Windows have not been tested live."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "screen",
+  "live_screen": true,
+  "interrupt": "\\e",
+  "input": {
+    "mode": "prompt",
+    "submit": "\r",
+    "submit_delay_ms": 150,
+    "paste": true,
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "launch": {
+    "program": "codex",
+    "args": [
+      "-c",
+      "notify=[{y-run:json},\"hook\",\"--text\",\"last-assistant-message\",\"--when\",\"type=agent-turn-complete\",\"--skip-prefix\",\"input-messages.0=Generate a concise, single-line task title of at most \"]"
+    ]
+  },
+  "result": {
+    "idle_ms": 2000,
+    "input_row": "^›( |$)"
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "codex"
+    ],
+    "menu": {
+      "question": "^(Would you like to (run the following command|make the following edits|grant these permissions)\\?|Do you want to approve network access to .+\\?|Question [1-9][0-9]?/[1-9][0-9]? .*)$",
+      "cursor": [
+        "›"
+      ],
+      "answer": "{n}",
+      "context_rows": 16,
+      "input_row": "^ *›( |$)"
+    }
+  },
+  "prompt_notice": {
+    "enabled": true,
+    "idle_ms": 3000,
+    "patterns": [
+      "Press enter to (confirm|continue|select)",
+      "enter to submit (answer|all)",
+      "enter (confirm|select|continue|submit) · esc",
+      "esc to (cancel|interrupt|go back)",
+      "Press Enter to continue"
+    ]
+  },
+  "limits": {
+    "message_bytes": 10240,
+    "screen_lines": 60,
+    "snapshot_interval_ms": 3000
+  }
+}

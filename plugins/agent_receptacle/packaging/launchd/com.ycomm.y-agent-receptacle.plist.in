@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent (per-user) for y-agent-receptacle.
+  Rendered by scripts/install.sh — placeholders @VAR@ are substituted.
+
+  Lives at: ~/Library/LaunchAgents/com.ycomm.y-agent-receptacle.plist
+  Loaded with: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/...
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ycomm.y-agent-receptacle</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@BIN_DIR@/y-agent-receptacle</string>
+        <string>--config</string>
+        <string>@CONFIG_PATH@</string>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>@PATH_VAR@</string>
+        <key>YAGENT_SOCKET</key>
+        <string>@YAGENT_SOCKET@</string>
+        <key>YAGENTD_PLUGIN_SOCKET</key>
+        <string>@YAGENTD_PLUGIN_SOCKET@</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>@LOG_DIR@/y-agent-receptacle.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@LOG_DIR@/y-agent-receptacle.err.log</string>
+
+    <key>WorkingDirectory</key>
+    <string>@DATA_DIR@</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

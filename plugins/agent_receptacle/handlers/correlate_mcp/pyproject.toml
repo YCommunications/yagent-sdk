@@ -1,0 +1,22 @@
+[project]
+name = "correlate_mcp"
+version = "0.1.0"
+description = "Y Vault example — news/price correlator + sentiment MCP server"
+requires-python = ">=3.10"
+dependencies = [
+  "mcp>=1.2.0",
+  "httpx>=0.27.0",
+  "yfinance>=0.2.40",
+  "feedparser>=6.0.10",
+  "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+finbert = ["transformers>=4.40", "torch>=2.2"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["correlate_mcp*"]

@@ -1,0 +1,22 @@
+# ynews MCP server (Streamable HTTP). Pin to the 1.x line: mcp 2.0.0 dropped
+# mcp.server.fastmcp (used by mcp_server.py) and switched httpx→httpx2, so an
+# unbounded ">=1.2.0" now resolves to an incompatible major and breaks startup.
+mcp>=1.2.0,<2
+# Windows on Arm only: cryptography (mcp -> pyjwt[crypto]) published its last
+# win_arm64 wheel with 46.0.3; every later release would be built from source
+# (Rust + OpenSSL) and fails on a stock machine. y-news does not use the JWT
+# code it backs. Drop the cap once a newer win_arm64 wheel exists.
+cryptography<=46.0.3; sys_platform == "win32" and platform_machine == "ARM64"
+
+# Source collection:
+feedparser>=6.0.11
+httpx>=0.27.0
+
+# Optional event-ledger / forecast module (modules.events / modules.forecast):
+# news_chart renders PNGs with matplotlib (Agg) over a networkx graph. Absent,
+# the ledger/forecast tools still work; only news_chart degrades to a note.
+# matplotlib>=3.7
+# networkx>=3.0
+
+# Tests:
+pytest>=7.0.0

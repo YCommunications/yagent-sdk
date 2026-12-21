@@ -1,0 +1,151 @@
+{
+  "id": "y-agent-receptacle",
+  "token": "<token from `yagent plugin register y-agent-receptacle`>",
+  "daemon_socket": "auto",
+  "logging": {
+    "level": "info"
+  },
+  "policy": {
+    "global_tool_ceiling": [],
+    "always_require_approval": [
+      "shell.request",
+      "payment.intent"
+    ],
+    "approval_ttl_seconds": 600,
+    "max_pending": 256
+  },
+  "_comment_allowed_passthrough_vars": "Env names handler.json manifests may template-expand via ${VAR}/${VAR:-default}. Empty by default. Operators add only the names their handlers need — anything else is rejected at manifest load.",
+  "allowed_passthrough_vars": [
+    "FORECAST_BACKEND",
+    "WATCH_EVAL_MCP_OFFLINE"
+  ],
+  "capabilities": {
+    "echo": {
+      "enabled": true
+    },
+    "custom": {
+      "enabled": false
+    },
+    "alerts": {
+      "_comment": "Universal alert transport. custom.watch/unwatch/watches/alerts. Evaluator is an MCP server (see handlers/watch_eval_mcp/README.md) — the binary is kind-agnostic.",
+      "enabled": true,
+      "db_path": "",
+      "evaluator_server": "watch_eval",
+      "evaluator_tool": "evaluate_watches",
+      "eval_interval_seconds": 30,
+      "max_active_per_session": 32,
+      "eval_lookback_hours": 24,
+      "eval_interval_bars": "1h"
+    },
+    "mcp.call": {
+      "enabled": true,
+      "default_server": "files",
+      "enable_wrappers": true,
+      "call_timeout_seconds": 600,
+      "max_result_bytes": 2097152,
+      "servers": [
+        {
+          "name": "files",
+          "transport": "stdio",
+          "command": [
+            "mcp-server-filesystem",
+            "/Users/me/shared"
+          ],
+          "tool_allowlist": [
+            "read_text_file",
+            "list_directory",
+            "search_files",
+            "get_file_info",
+            "list_allowed_directories"
+          ],
+          "tool_denylist": [
+            "write_file",
+            "edit_file",
+            "create_directory",
+            "move_file"
+          ]
+        },
+        {
+          "name": "rag",
+          "transport": "http",
+          "url": "http://127.0.0.1:8088/mcp",
+          "tool_allowlist": [
+            "query"
+          ]
+        },
+        {
+          "_comment": "Python FastMCP, OHLCV via CoinGecko + Yahoo. See handlers/market_mcp/README.md.",
+          "name": "market",
+          "transport": "stdio",
+          "command": [
+            "/path/to/handlers/market_mcp/.venv/bin/python3",
+            "/path/to/handlers/market_mcp/server.py"
+          ],
+          "tool_allowlist": [
+            "snapshot"
+          ]
+        },
+        {
+          "_comment": "RSS headline fetcher. See handlers/news_mcp/README.md.",
+          "name": "news",
+          "transport": "stdio",
+          "command": [
+            "/path/to/handlers/news_mcp/.venv/bin/python3",
+            "/path/to/handlers/news_mcp/server.py"
+          ],
+          "tool_allowlist": [
+            "fetch"
+          ]
+        },
+        {
+          "_comment": "Price forecast (naive default; Prophet via FORECAST_BACKEND=prophet). See handlers/forecast_mcp/README.md.",
+          "name": "forecast",
+          "transport": "stdio",
+          "command": [
+            "/path/to/handlers/forecast_mcp/.venv/bin/python3",
+            "/path/to/handlers/forecast_mcp/server.py"
+          ],
+          "tool_allowlist": [
+            "predict"
+          ]
+        },
+        {
+          "_comment": "News↔price correlator + sentiment. See handlers/correlate_mcp/README.md.",
+          "name": "correlate",
+          "transport": "stdio",
+          "command": [
+            "/path/to/handlers/correlate_mcp/.venv/bin/python3",
+            "/path/to/handlers/correlate_mcp/server.py"
+          ],
+          "tool_allowlist": [
+            "explain"
+          ]
+        },
+        {
+          "_comment": "Universal watch evaluator. Reuses market_mcp + news_mcp internally; the binary itself stays kind-agnostic. See handlers/watch_eval_mcp/README.md.",
+          "name": "watch_eval",
+          "transport": "stdio",
+          "command": [
+            "/path/to/handlers/watch_eval_mcp/.venv/bin/python3",
+            "/path/to/handlers/watch_eval_mcp/server.py"
+          ],
+          "tool_allowlist": [
+            "evaluate_watches"
+          ]
+        },
+        {
+          "_comment": "Remote y-news with server-to-client sampling over the interactive Y session.",
+          "name": "ynews",
+          "transport": "http",
+          "url": "http://127.0.0.1:8091/mcp",
+          "tool_allowlist": [],
+          "reverse_channel": {
+            "enabled": true,
+            "timeout_seconds": 120,
+            "peer_session_id": "<32-lowercase-hex interactive session>"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "copilot",
+  "version": "1.0.0",
+  "description": "GitHub Copilot CLI. Send multiline prompts and attachments, answer questions and review commands and file changes. A temporary plugin sends the final answer as a message. The live screen shows previews and errors. /screen hide hides it and /stop sends Ctrl-C. Review folder trust and incomplete previews locally.",
+  "tested_agents": [
+    "GitHub Copilot CLI 1.0.128 on macOS with an offline OpenAI-compatible test provider. Linux and Windows have not been tested live."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "screen",
+  "live_screen": true,
+  "interrupt": "^C",
+  "input": {
+    "mode": "prompt",
+    "submit": "\r",
+    "submit_delay_ms": 150,
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "launch": {
+    "program": "copilot",
+    "args": [
+      "--plugin-dir",
+      "{launch-dir}"
+    ],
+    "files": {
+      "manifest": {
+        "name": "plugin.json",
+        "json": {
+          "name": "y-remote",
+          "version": "1.0.0",
+          "description": "Forward final answers to the current Y Remote session.",
+          "hooks": "./yr-hooks.json"
+        }
+      },
+      "hooks": {
+        "name": "yr-hooks.json",
+        "json": {
+          "version": 1,
+          "hooks": {
+            "agentStop": [
+              {
+                "type": "command",
+                "bash": "\"$YRUN_BIN\" hook --copilot",
+                "powershell": "& $env:YRUN_BIN hook --copilot",
+                "timeoutSec": 10
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "result": {
+    "idle_ms": 2000,
+    "input_row": "^❯( |$)"
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "copilot"
+    ],
+    "menu": {
+      "question": "^Do you want to (run this command|(create|edit) .+)\\?$",
+      "cursor": [
+        "❯"
+      ],
+      "answer": "arrows",
+      "context_rows": 24
+    }
+  },
+  "prompt_notice": {
+    "enabled": true,
+    "idle_ms": 3000,
+    "patterns": [
+      "enter to (select|confirm|continue)",
+      "esc to cancel",
+      "ctrl\\+d decline",
+      "awaiting approval"
+    ]
+  },
+  "limits": {
+    "message_bytes": 10240,
+    "screen_lines": 60,
+    "snapshot_interval_ms": 3000
+  }
+}

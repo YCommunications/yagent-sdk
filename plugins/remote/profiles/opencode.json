@@ -1,0 +1,133 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "opencode",
+  "version": "1.1.4",
+  "description": "OpenCode (the `opencode` TUI), e.g. with a local llama.cpp or Ollama provider. A full-screen program: its screen is shown as one snapshot message kept up to date — hidden at start (/opencode /screen toggles it). Each final answer comes from OpenCode itself: y-run starts it with a small plugin (OPENCODE_CONFIG_CONTENT naming a file y-run writes for the run) that runs `y-run hook` when a session goes idle, and every phone gets the answer as a normal markdown message, whatever the live screen shows. Its permission prompt (Allow once / Allow always / Reject) becomes a guessed card, answered by moving the highlighted button with the arrow keys and pressing Enter, and so does the Confirm / Cancel step that follows Allow always; text is refused while either is open. A question dialog (numbered options, a description under each, and Type your own answer) becomes a card answered by the option's number; a multi-select is toggled with those numbers, then Right moves to the next question (with one question, Right and Enter submit), and the Review step is Submit or Dismiss. Moving between the questions does not withdraw the open card on the phone. Text from the phone goes into its input box — a multi-line message as one prompt. A file or picture sent from the phone is saved in a private folder under /tmp and its path is typed after the message's text. /stop sends Esc twice (OpenCode interrupts on the second).",
+  "tested_agents": [
+    "opencode 1.19.3 with a local llama.cpp server (gpt-oss-120b): the permission buttons (selection shown only by background colour; Left/Right wrap around), the plugin's session.idle event and client.session.messages checked live and with `y-run replay`. A variable OPENCODE_CONFIG_CONTENT of your own is replaced for the run.",
+    "Question dialogs (single-select with a description under each option and Type your own answer, multi-select with a Confirm tab, and the Review step) follow the TUI in packages/tui question.tsx and are pinned as fixtures in test/test_y_run.cpp. A recorded 140x40 session (opencode 1.19.3, three questions: single, multi, single, then Review) was answered with the parser's keys and checked with `y-run replay`; on a terminal wider than 120 columns the 42-column sidebar shares the dialog's rows and is cut off.",
+    "Windows: not yet checked live. The plugin is named by a file:// URL built from a Windows path (file://C:\\\\...), which the WHATWG URL parser reads as file:///C:/...; the plugin starts y-run with spawn (no shell)."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "screen",
+  "live_screen": false,
+  "interrupt": [
+    "\\e",
+    "\\e"
+  ],
+  "input": {
+    "submit": "\r",
+    "submit_delay_ms": 100,
+    "mode": "prompt",
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "launch": {
+    "program": "opencode",
+    "env": {
+      "OPENCODE_CONFIG_CONTENT": {
+        "plugin": [
+          "file://{file:plugin}"
+        ]
+      }
+    },
+    "files": {
+      "plugin": {
+        "name": "y-run-answers.js",
+        "lines": [
+          "// y-run: hands each final answer of this OpenCode run to the phone",
+          "// (`y-run hook`). Written by y-run for this run, removed when it ends.",
+          "import { spawn } from \"node:child_process\";",
+          "",
+          "// The reply last forwarded, per session: an idle that comes again with no",
+          "// newer reply forwards nothing.",
+          "const forwarded = new Map();",
+          "",
+          "export const YRunAnswers = async ({ client }) => ({",
+          "  event: async ({ event }) => {",
+          "    if (event.type !== \"session.idle\") return;",
+          "    const id = event.properties.sessionID;",
+          "    try {",
+          "      const session = await client.session.get({ path: { id } });",
+          "      if (session.data?.parentID) return; // a subagent's session",
+          "      const res = await client.session.messages({ path: { id } });",
+          "      // This turn's reply is the last message. A user message last is a",
+          "      // prompt with no reply yet: an older reply is not its answer.",
+          "      const messages = res.data ?? [];",
+          "      const last = messages[messages.length - 1];",
+          "      if (last?.info.role !== \"assistant\") return;",
+          "      if (forwarded.has(id) && forwarded.get(id) === last.info.id) return;",
+          "      const err = last.info.error;",
+          "      if (err?.name === \"MessageAbortedError\") return; // interrupted: no answer",
+          "      const text = last.parts",
+          "        .filter((p) => p.type === \"text\" && !p.synthetic && !p.ignored)",
+          "        .map((p) => p.text)",
+          "        .join(\"\\n\\n\");",
+          "      const error = err ? String(err.data?.message ?? err.name ?? \"error\") : \"\";",
+          "      if (!text.trim() && !error) return;",
+          "      forwarded.set(id, last.info.id);",
+          "      const payload = JSON.stringify({ text, error });",
+          "      const child = spawn(process.env.YRUN_BIN || \"y-run\", [\"hook\", \"--text\", \"text\", \"--error\", \"error\"], {",
+          "        stdio: [\"pipe\", \"ignore\", \"inherit\"],",
+          "      });",
+          "      const report = (error) => console.error(\"y-run: could not forward OpenCode answer:\", error);",
+          "      child.on(\"error\", report);",
+          "      child.stdin.on(\"error\", report);",
+          "      child.stdin.end(payload);",
+          "      child.unref();",
+          "    } catch (error) {",
+          "      console.error(\"y-run: could not forward OpenCode answer:\", error);",
+          "    }",
+          "  },",
+          "});"
+        ]
+      }
+    }
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "opencode"
+    ],
+    "buttons": {
+      "sets": [
+        [
+          "Allow once",
+          "Allow always",
+          "Reject"
+        ],
+        [
+          "Confirm",
+          "Cancel"
+        ]
+      ],
+      "question": "Permission required|Always allow|\\?\\s*$",
+      "context_rows": 8
+    }
+  },
+  "prompt_notice": {
+    "enabled": true,
+    "idle_ms": 3000,
+    "patterns": [
+      "enter (confirm|submit|toggle)"
+    ]
+  },
+  "limits": {
+    "message_bytes": 10240,
+    "idle_flush_ms": 1500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 60,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

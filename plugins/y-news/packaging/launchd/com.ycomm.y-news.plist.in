@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent (per-user) for y-news — the ynews MCP server.
+  Rendered by scripts/install.sh — placeholders @VAR@ are substituted; do not
+  edit the installed copy by hand (re-run the installer instead).
+
+  This is NOT a yagentd plugin: it holds no Y session, it just serves the ynews
+  MCP endpoint the llm_bridge Analyst publishes as the /ynews skill.
+
+  Lives at: ~/Library/LaunchAgents/com.ycomm.y-news.plist
+  Loaded with: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/...
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ycomm.y-news</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@PYTHON@</string>
+        <string>-m</string>
+        <string>y_news.main</string>
+        <string>--config</string>
+        <string>@CONFIG_PATH@</string>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>@LOG_DIR@/y-news.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@LOG_DIR@/y-news.err.log</string>
+
+    <key>WorkingDirectory</key>
+    <string>@WORKDIR@</string>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

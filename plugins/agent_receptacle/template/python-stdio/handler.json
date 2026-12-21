@@ -1,0 +1,21 @@
+{
+  "manifest_version": 1,
+  "name":             "{{NAME}}",
+  "description":      "{{DESCRIPTION}}",
+  "language":         "python",
+  "transport":        "stdio",
+  "command": {
+    "argv": ["${PYTHON}", "${HANDLER_DIR}/server.py"]
+  },
+  "requirements": {
+    "python":            ">=3.10",
+    "venv":              ".venv",
+    "import_probe":      "mcp",
+    "requirements_file": "requirements.txt"
+  },
+  "tools": [
+    { "name": "echo", "description": "Returns the input text verbatim." }
+  ],
+  "tool_allowlist":     ["echo"],
+  "enabled_by_default": true
+}

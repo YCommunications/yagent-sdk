@@ -1,0 +1,108 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "qwen",
+  "version": "1.1.4",
+  "description": "Qwen Code (the `qwen` CLI), e.g. with a local OpenAI-compatible server (OPENAI_BASE_URL, any OPENAI_API_KEY). It redraws its screen in place, so its screen is shown as one snapshot message kept up to date — hidden at start (/qwen /screen toggles it). Each final answer comes from Qwen Code itself: y-run starts it with Stop and StopFailure hooks that run `y-run hook` (a settings file y-run writes for the run, named by QWEN_CODE_SYSTEM_DEFAULTS_PATH — hooks add up across settings, yours are kept), and every phone gets the answer as a normal markdown message, whatever the live screen shows. Started some other way (no hook), the fallback is the screen between your prompt and the input box once it settles. Its permission prompts ('Allow execution of: ...?' with '› 1. Yes, allow once / 2. ... / 4. No') and other numbered menus become guessed cards, answered by typing the option's number; text is refused while one is open. Its question tool (AskUserQuestion) draws a form with a tab per question: each question becomes a card — a single choice answered by its number, the last option (Type something...) by its number and then the phone's next message typed into its field, a multi-select by moving to each option with its number and toggling it with Space, then Enter — and the Submit tab is Submit answers / Cancel (number, then Enter). Moving between the questions does not withdraw the open card on the phone. Text from the phone goes into its input box — a multi-line message as one prompt. A file or picture sent from the phone is saved in a private folder under /tmp and its path is typed after the message's text. /stop sends Esc.",
+  "tested_agents": [
+    "qwen-code 0.25.2 (--approval-mode default) with a local llama.cpp server (gpt-oss-120b): the › selection mark, single-digit selection, and Stop hook input with last_assistant_message from a QWEN_CODE_SYSTEM_DEFAULTS_PATH file checked live and with `y-run replay`. A system-defaults file of your own (/Library/Application Support/QwenCode/system-defaults.json, /etc/qwen-code/system-defaults.json) is not read during the run.",
+    "qwen-code 0.26.4: the AskUserQuestion form (single choice with a description under each option, a multi-select, Type something..., the Submit tab) read from its bundle (AskUserQuestionDialog) and from a recorded 140x40 session that was answered live with the parser's keys (Color: Green / Size: Small, Large / Pet: Parrot reached the model); the session checked with `y-run replay`.",
+    "qwen-code 0.30.5 and 0.25.2 (macOS, a scripted model server): permission prompts, a two-question form with its Submit tab and Stop hook answers checked live at 120x40. Recorded sessions at 80x24, 100x20 and 120x24, where the transcript's scrollbar shows beside the prompt, checked with `y-run replay`.",
+    "Windows: not yet checked live. The Stop/StopFailure hook command is the quoted absolute path of y-run ({y-run}), so it runs the same under sh, Git Bash and cmd (Qwen Code's hook shell on Windows) - not under a hook shell of powershell."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "screen",
+  "live_screen": false,
+  "interrupt": "\\e",
+  "input": {
+    "submit": "\r",
+    "submit_delay_ms": 150,
+    "mode": "prompt",
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "launch": {
+    "program": "qwen",
+    "env": {
+      "QWEN_CODE_SYSTEM_DEFAULTS_PATH": "{file:settings}"
+    },
+    "files": {
+      "settings": {
+        "name": "system-defaults.json",
+        "json": {
+          "hooks": {
+            "Stop": [
+              {
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "\"{y-run}\" hook --text last_assistant_message --error error --error error_details",
+                    "timeout": 10
+                  }
+                ]
+              }
+            ],
+            "StopFailure": [
+              {
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "\"{y-run}\" hook --text last_assistant_message --error error --error error_details",
+                    "timeout": 10
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "result": {
+    "idle_ms": 2000,
+    "input_row": "^(>|›)( |$)"
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "qwen",
+      "menu"
+    ],
+    "menu": {
+      "question": "\\?\\s*$",
+      "cursor": [
+        "›",
+        "❯",
+        ">"
+      ],
+      "answer": "{n}",
+      "context_rows": 8,
+      "input_row": "^(>|›)( |$)"
+    }
+  },
+  "prompt_notice": {
+    "enabled": true,
+    "idle_ms": 3000,
+    "patterns": [
+      "Enter to (confirm|select|continue)",
+      "Esc to (cancel|exit|go back)"
+    ]
+  },
+  "limits": {
+    "message_bytes": 10240,
+    "idle_flush_ms": 1500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 60,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

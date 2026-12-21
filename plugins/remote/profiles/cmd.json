@@ -1,0 +1,67 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "cmd",
+  "version": "1.2.0",
+  "description": "The Windows Command Prompt (cmd.exe). Its prompt (C:\\Users\\you>) means idle, not a question, so it raises no notices; it appears as a reply only when a command has no output, and is the run status's prompt; a (Y/N) or (Yes/No/All) question from a command (del, copy, a batch file's Terminate batch job) or a password prompt (runas) becomes a guessed card, and a full-screen program is shown as screen snapshots. A file or picture sent from the phone is saved in cmd's current directory (never over an existing file; message text is ignored), and /get FILE sends a file back. In prompt mode or above this is a full remote shell running as you.",
+  "tested_agents": [
+    "cmd"
+  ],
+  "os": [
+    "windows"
+  ],
+  "render": "line",
+  "line_output": {
+    "strip_input_echo": true,
+    "prompt_patterns": [
+      "^[A-Za-z]:\\\\[^<>|\"]*> ?$",
+      "^\\\\\\\\[^<>|\"]*> ?$"
+    ],
+    "show_prompt_if_empty": true,
+    "prompt_in_status": true
+  },
+  "interrupt": "^C",
+  "input": {
+    "submit": "\r",
+    "mode": "line",
+    "ascii_punctuation": true
+  },
+  "multimedia": {
+    "read": true,
+    "write": true,
+    "dir": "cwd"
+  },
+  "asks": {
+    "idle_ms": 1500,
+    "parsers": [
+      "line"
+    ],
+    "secret": {
+      "patterns": [
+        "^\\[sudo[^\\]]*\\]",
+        "^[^$#%>]*\\b(password|passphrase|pass phrase|passcode|passwd|pin|otp|verification code|one-time code|token|api key|secret)\\b[^$#%>]*[:?](\\s*\\[[^\\]]*\\])?$"
+      ]
+    },
+    "yes_no": {
+      "patterns": [
+        "(^|[\\s(\\[<])[yY]([eE][sS])?\\]?\\s?[/|,]\\s?(\\w[/|,])?\\[?[nN]([oO])?([/|,][^\\s\\])>]*)?(\\s\\[[^\\]]*\\])?[)\\]>]*\\s*[:?>.]*\\s*$",
+        "\\?\\s*\\(([yY]|[yY]es)\\)\\s*$"
+      ],
+      "yes": "y",
+      "no": "n"
+    }
+  },
+  "prompt_notice": {
+    "enabled": false
+  },
+  "limits": {
+    "message_bytes": 65536,
+    "idle_flush_ms": 3000,
+    "batch_max_ms": 5000,
+    "message_lines": 500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 40,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

@@ -1,0 +1,29 @@
+{
+  "manifest_version": 1,
+  "name": "news",
+  "description": "RSS headline fetcher for news_event watches and ad-hoc lookups.",
+  "language": "python",
+  "transport": "stdio",
+  "command": {
+    "argv": [
+      "${PYTHON}",
+      "${HANDLER_DIR}/server.py"
+    ]
+  },
+  "requirements": {
+    "python": ">=3.10",
+    "venv": ".venv",
+    "import_probe": "mcp",
+    "requirements_file": "requirements.txt"
+  },
+  "tools": [
+    {
+      "name": "fetch",
+      "description": "Headlines from configured RSS feeds, filtered by topic + lookback."
+    }
+  ],
+  "tool_allowlist": [
+    "fetch"
+  ],
+  "enabled_by_default": true
+}

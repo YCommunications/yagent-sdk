@@ -1,0 +1,84 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "crush",
+  "version": "1.1.2",
+  "description": "Crush (the `crush` CLI), e.g. with a local llama.cpp or Ollama provider. A full-screen program: its screen is shown as one snapshot message kept up to date — hidden at start (/crush /screen toggles it). Crush has no hook that hands over its answers, so a phone with the live screen hidden gets each answer from the screen once it settles: what lies between your message and the line that ends the reply ('◇ model via provider in 4s'), only as much as is visible. Its permission dialog (Allow / Allow for Session / Deny) and its yes/no dialogs become guessed cards, answered with the button's own key (a, s, d; y, n); text is refused while one is open. Its question form (the question tool: a tab per question, then Confirm) becomes one card per tab: a single choice is answered by its number and Enter, and its 'Something else?' takes your next message as its text; a multi choice by toggling numbers, then Enter; a yes/no by moving the highlighted button and Enter; the Confirm tab by Yup! or Not yet. A free-text question is a text card: your answer, like any message, is typed into its field, then Enter. Text from the phone goes into its input box — a multi-line message as one prompt. A file or picture sent from the phone is saved in a private folder under /tmp and its path is typed after the message's text. /stop sends Esc twice (Crush cancels on the second).",
+  "tested_agents": [
+    "crush 0.98.1 with a local llama.cpp server (gpt-oss-120b): the permission and initialize dialogs (buttons with underlined A/S/D and Y/N keys, drawn over the chat), the reply's closing line and the flush-left user message checked live and with `y-run replay`.",
+    "crush 0.98.1 question tool: the tabbed form (single and multi choice, yes/no, free text, Confirm) read from its source (internal/ui/dialog/question_*.go) and a recorded 140x40 session checked with `y-run replay`; y / n on a yes/no tab record the highlighted button, not the letter, so the card uses Right and Enter.",
+    "Windows: not yet checked live. No hook. If it reads the console raw without VT input mode, the password guard refuses text from the phone (keys still work) until a local profile lists it in input.raw_console_programs."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "screen",
+  "live_screen": false,
+  "interrupt": [
+    "\\e",
+    "\\e"
+  ],
+  "input": {
+    "submit": "\r",
+    "submit_delay_ms": 100,
+    "mode": "prompt",
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "result": {
+    "idle_ms": 2000,
+    "input_row": "^ *◇ .* in [0-9]",
+    "echo_row": "^[^ ]",
+    "side_panel": true
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "crush"
+    ],
+    "buttons": {
+      "sets": [
+        [
+          "Allow",
+          "Allow for Session",
+          "Deny"
+        ],
+        [
+          "Yep!",
+          "Nope"
+        ]
+      ],
+      "keys": {
+        "Allow": "a",
+        "Allow for Session": "s",
+        "Deny": "d",
+        "Yep!": "y",
+        "Nope": "n"
+      },
+      "question": "Permission Required|\\?\\s*$",
+      "context_rows": 12
+    }
+  },
+  "prompt_notice": {
+    "enabled": true,
+    "idle_ms": 3000,
+    "patterns": [
+      "enter (confirm|select)"
+    ]
+  },
+  "limits": {
+    "message_bytes": 10240,
+    "idle_flush_ms": 1500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 60,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

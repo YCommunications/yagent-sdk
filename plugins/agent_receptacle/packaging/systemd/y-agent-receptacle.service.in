@@ -1,0 +1,25 @@
+[Unit]
+Description=Y Agent capability receptacle plugin
+After=network.target
+# Best-effort: start after the daemon this receptacle registers with (the
+# Vault's, yagentd-vault, in the SDK's Vault install). The plugin client
+# retries until the daemon socket appears, so ordering is a convenience, not a
+# correctness requirement.
+Wants=@DAEMON_SERVICE@.service
+After=@DAEMON_SERVICE@.service
+
+[Service]
+Type=simple
+@USER_DIRECTIVE@
+ExecStart=@BIN_DIR@/y-agent-receptacle --config @CONFIG_PATH@
+Restart=on-failure
+RestartSec=2
+
+Environment=YAGENT_SOCKET=@YAGENT_SOCKET@
+Environment=YAGENTD_PLUGIN_SOCKET=@YAGENTD_PLUGIN_SOCKET@
+
+StandardOutput=append:@LOG_DIR@/y-agent-receptacle.out.log
+StandardError=append:@LOG_DIR@/y-agent-receptacle.err.log
+
+[Install]
+WantedBy=@WANTED_BY@

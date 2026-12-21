@@ -1,0 +1,32 @@
+{
+  "manifest_version": 1,
+  "name": "watch_eval",
+  "description": "Universal watch evaluator. Receives a batch of {watch_id, kind, params, last_value} from the receptacle's alert subsystem and returns prepared alert payloads + state. Currently supports price_breaks / price_delta / volatility_spike / news_event; new kinds are added in Python here, no receptacle rebuild needed.",
+  "language": "python",
+  "transport": "stdio",
+  "command": {
+    "argv": [
+      "${PYTHON}",
+      "${HANDLER_DIR}/server.py"
+    ],
+    "env": {
+      "WATCH_EVAL_MCP_OFFLINE": "${WATCH_EVAL_MCP_OFFLINE:-0}"
+    }
+  },
+  "requirements": {
+    "python": ">=3.10",
+    "venv": ".venv",
+    "import_probe": "mcp",
+    "requirements_file": "requirements.txt"
+  },
+  "tools": [
+    {
+      "name": "evaluate_watches",
+      "description": "Run one evaluation pass over a batch of watches; returns per-watch {fired, next_last_value?, payload?, error?}."
+    }
+  ],
+  "tool_allowlist": [
+    "evaluate_watches"
+  ],
+  "enabled_by_default": true
+}

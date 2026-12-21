@@ -1,0 +1,73 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "aider",
+  "version": "1.1.1",
+  "description": "Aider (the `aider` CLI), e.g. against a local llama.cpp or Ollama server. Mirrored line by line: y-run starts it with --no-pretty, so answers stream as plain markdown instead of being redrawn in place (your own --pretty after it still wins). Its questions ('Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]:', 'Run shell command?', 'Create new file?') become guessed cards with every option it offers, answered by its letter. Text from the phone is its prompt — a multi-line message as one prompt — and its own commands go through as /aider /add FILE. A file or picture sent from the phone is saved in a private folder under /tmp and added read-only (/read-only); the message's text is not used. /stop sends Ctrl-C (interrupts the reply).",
+  "tested_agents": [
+    "aider 0.86.2 (prompt_toolkit input, --no-pretty) with a local llama.cpp server (gpt-oss-120b): the (Y)es/(N)o prompts read raw keys and need Enter; recorded sessions checked with `y-run replay`.",
+    "Windows: not yet checked live. No hook. If it reads the console raw without VT input mode, the password guard refuses text from the phone (keys still work) until a local profile lists it in input.raw_console_programs."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "line",
+  "line_output": {
+    "strip_input_echo": true,
+    "prompt_patterns": [
+      "^([a-z-]+)?> *$"
+    ]
+  },
+  "interrupt": "^C",
+  "input": {
+    "submit": "\r",
+    "mode": "prompt",
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "/read-only {files}",
+    "quote": "double"
+  },
+  "launch": {
+    "program": "aider",
+    "args": [
+      "--no-pretty"
+    ],
+    "hook": false
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "yes_no"
+    ],
+    "yes_no": {
+      "patterns": [
+        "\\(Y\\)es/\\(N\\)o.*\\[[^\\]]+\\]:\\s*$",
+        "\\[[yY]/[nN]\\]\\s*[:?]?\\s*$",
+        "\\([yY]/[nN]\\)\\s*[:?]?\\s*$"
+      ],
+      "letters": true,
+      "enter": "always",
+      "yes": "y",
+      "no": "n"
+    }
+  },
+  "prompt_notice": {
+    "enabled": false
+  },
+  "limits": {
+    "message_bytes": 65536,
+    "idle_flush_ms": 3000,
+    "batch_max_ms": 5000,
+    "message_lines": 500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 40,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

@@ -1,0 +1,4 @@
+# FinBERT sentiment — opt-in. Heavy install; downloads model on first use.
+-r requirements.txt
+transformers>=4.40
+torch>=2.2

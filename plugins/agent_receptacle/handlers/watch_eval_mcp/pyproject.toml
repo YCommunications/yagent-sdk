@@ -1,0 +1,19 @@
+[build-system]
+requires      = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name        = "watch_eval_mcp"
+version     = "0.1.0"
+description = "Receptacle watch evaluator — evaluates custom.watch conditions and returns prepared alerts."
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=1.2.0",
+    "httpx>=0.27.0",
+    "yfinance>=0.2.40",
+    "feedparser>=6.0.10",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["watch_eval_mcp*"]

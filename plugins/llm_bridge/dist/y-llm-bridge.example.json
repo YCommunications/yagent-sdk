@@ -1,0 +1,134 @@
+{
+  "_comment": "Example y-llm-bridge config. Copy to the platform default path before first run:",
+  "_macos_path": "$HOME/Library/Application Support/com.ycomm.y-llm-bridge/config.json",
+  "_linux_path": "$XDG_CONFIG_HOME/y-llm-bridge/config.json (or ~/.config/y-llm-bridge/config.json)",
+  "_windows_path": "%ProgramData%\\Y-agent\\y-llm-bridge\\config.json for the service (scripts\\install-windows.ps1 seeds it); %LOCALAPPDATA%\\Y-agent\\y-llm-bridge\\config.json for a hand run",
+  "_prompts_note": "All prompts live in a side-car prompts.json file next to this one — see dist/prompts.example.json. A skills.*.system_prompt field in this file overrides the compiled default, and prompts.json overrides both, so prefer editing prompts.json.",
+  "id": "y-llm-bridge",
+  "token": "REPLACE_ME — paste the token printed by `yagent plugin register y-llm-bridge`",
+  "daemon_socket": "auto",
+  "logging": {
+    "level": "info"
+  },
+  "llm_server": {
+    "_comment": "Connection to the LLM server: any OpenAI-compatible REST endpoint.",
+    "base_url": "http://127.0.0.1:8080",
+    "api_key": "",
+    "default_model": "gpt-oss-120b",
+    "request_timeout_seconds": 600,
+    "_reasoning_effort_comment": "Optional reasoning_effort hint for thinking models (gpt-oss, DeepSeek-R1, QwQ). For gpt-oss with the Vault's tools use 'medium': 'low' can run out of reasoning before the model picks a tool (the log then shows '[skill_agent] empty content + no tool calls'), and 'high' is slow. Leave empty to use the server's default.",
+    "reasoning_effort": "medium"
+  },
+  "skills": {
+    "chat": {
+      "enabled": true,
+      "system_prompt": "You are Y Agent, a polite assistant communicating over an encrypted mobile messenger. Reply concisely.",
+      "max_tokens": 8192,
+      "temperature": 0.7,
+      "history_turns": 8
+    },
+    "summarize": {
+      "_comment": "Accepts either inline text or a single http(s) URL. URL fetches are SSRF-guarded.",
+      "enabled": true,
+      "system_prompt": "You summarise text into 3 to 5 concise bullet points in plain text. Do not use Markdown formatting; prefix each bullet with a leading hyphen and a space. Be faithful to the source.",
+      "max_tokens": 8192,
+      "temperature": 0.2,
+      "inline_text_max_bytes": 64000,
+      "url_timeout_seconds": 30,
+      "url_max_body_bytes": 1048576,
+      "url_max_redirects": 3,
+      "allow_private_hosts": false,
+      "user_agent": "y-llm-bridge/0.1.0"
+    },
+    "translate": {
+      "enabled": true,
+      "system_prompt": "You translate text into the requested target language. Auto-detect the source language. Reply with ONLY the translation — no commentary, no quotes, no language labels. Preserve formatting and line breaks.",
+      "max_tokens": 8192,
+      "temperature": 0.2
+    },
+    "code-review": {
+      "enabled": true,
+      "system_prompt": "You are a senior engineer performing a code review. The user will paste source code. Reply in plain text (no Markdown) listing potential bugs, security issues, and unclear sections, each on its own line prefixed by a category tag in square brackets like [bug], [security], or [style]. Be specific; cite file and line numbers when present. If the code looks fine, say so briefly.",
+      "max_tokens": 8192,
+      "temperature": 0.2
+    },
+    "agent": {
+      "_comment": "Crypto analyst agent — the Vault (agent_receptacle) persona. Owns the vault_* tool catalogue (attached when analyst.enabled=true) plus the shared web/time tools. Uses the compiled analyst prompt by default; override in prompts.json or add system_prompt here. The mobile approve/unwatch buttons target THIS skill (they send '/agent /approve …'), so keep it named 'agent'.",
+      "enabled": true,
+      "max_tokens": 8192,
+      "temperature": 0.3,
+      "history_turns": 4,
+      "max_iterations": 4,
+      "max_tool_result_chars": 131072
+    },
+    "ynews": {
+      "_comment": "Optional settings for the skill discovered as /ynews.",
+      "temperature": 0.2
+    }
+  },
+  "web_search": {
+    "_comment": "Shared search backend used by /agent's web_search tool. Off by default — set enabled:true and point base_url at any SearXNG instance you control.",
+    "enabled": false,
+    "provider": "searxng",
+    "base_url": "http://localhost:8888",
+    "api_key": "",
+    "max_results": 5,
+    "timeout_seconds": 15,
+    "max_body_bytes": 524288,
+    "_allow_private_hosts": "SearXNG is usually on localhost. This only relaxes the SSRF guard for the configured base_url; the web_fetch tool still denies private hosts regardless.",
+    "allow_private_hosts": true,
+    "user_agent": "y-llm-bridge/0.1.0"
+  },
+  "analyst": {
+    "_comment": "Enables the Analyst layer (the Vault CONNECTION, not a skill). The bridge registers the vault_* tool catalogue on the /agent skill and routes Vault responses on vault_session_id back to in-flight tool calls. Off by default; enable AFTER pairing the Analyst daemon with a Vault daemon (`yagent session join …`) and binding y-llm-bridge to the resulting session (`yagent session bind <SID> y-llm-bridge`). To turn this on: set enabled=true AND replace vault_session_id with the 32-hex id printed by `yagent session new`.",
+    "enabled": false,
+    "vault_session_id": "<32-hex session id of the Analyst↔Vault pairing>",
+    "default_ttl_seconds": 60,
+    "max_request_bytes": 262144,
+    "_vault_tools_comment": "Absolute path to the Vault's vault_tools.json catalogue. The Vault (agent_receptacle) may run on a different machine, so the Analyst cannot auto-discover its tool pack — point this at the same vault_tools.json the Vault was provisioned with so the LLM advertises a matching catalogue. Empty = fall back to the platform-default path, then the compiled-in crypto defaults. The installer fills this in when you supply a catalogue with --vault-tools.",
+    "vault_tools_path": ""
+  },
+  "mcp": {
+    "_comment": "Each healthy MCP server is published as a skill named by initialize.result.serverInfo.name. transport is http (default) or y. Remote alert pumps require a distinct y_alert_session_id. name_hint is log-only. Session-scoped alert requests are accepted only when the requesting session is in that server's alert_session_ids; targeted alerts go only to that session, not every id in the list.",
+    "_remote_example": {
+      "enabled": true,
+      "transport": "y",
+      "y_session_id": "<32-lowercase-hex interactive session>",
+      "y_alert_session_id": "<32-lowercase-hex dedicated alert session>",
+      "y_server": "ynews",
+      "alert_pump": true
+    },
+    "health_interval_seconds": 10,
+    "health_failures": 3,
+    "refresh_interval_seconds": 30,
+    "servers": [
+      {
+        "enabled": true,
+        "transport": "http",
+        "name_hint": "ynews",
+        "url": "http://127.0.0.1:8091/mcp",
+        "timeout_seconds": 30,
+        "tool_timeout_seconds": 600,
+        "alert_pump": true,
+        "alert_wait_tool": "news_wait_alert",
+        "alert_ack_tool": "news_ack_alert",
+        "alert_consumer_id": "ynews-primary",
+        "alert_session_ids": [],
+        "alert_severity_min": "",
+        "alert_wait_timeout_seconds": 30,
+        "alert_call_timeout_seconds": 45,
+        "alert_attach_charts": false,
+        "alert_max_per_wake": 5,
+        "alert_reconnect_backoff_seconds": 5,
+        "alert_narration_max_tokens": 160,
+        "sampling": {
+          "enabled": true,
+          "prime_tool": "news_status",
+          "max_per_minute": 100,
+          "max_queue_wait_seconds": 15,
+          "max_tokens": 600
+        }
+      }
+    ]
+  }
+}

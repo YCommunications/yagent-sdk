@@ -1,0 +1,37 @@
+{
+  "manifest_version": 1,
+  "name": "forecast",
+  "description": "Price forecast — naive default; Prophet via FORECAST_BACKEND=prophet.",
+  "language": "python",
+  "transport": "stdio",
+  "command": {
+    "argv": [
+      "${PYTHON}",
+      "${HANDLER_DIR}/server.py"
+    ],
+    "env": {
+      "FORECAST_BACKEND": "${FORECAST_BACKEND:-naive}"
+    }
+  },
+  "requirements": {
+    "python": ">=3.10",
+    "venv": ".venv",
+    "import_probe": "mcp",
+    "requirements_file": "requirements.txt"
+  },
+  "tools": [
+    {
+      "name": "predict",
+      "description": "Forecast next N bars for a symbol."
+    },
+    {
+      "name": "score",
+      "description": "Score a model against recent ground truth."
+    }
+  ],
+  "tool_allowlist": [
+    "predict",
+    "score"
+  ],
+  "enabled_by_default": true
+}

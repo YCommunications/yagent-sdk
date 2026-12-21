@@ -1,0 +1,7 @@
+# Every text file is checked out with LF line endings on every platform, as in
+# the SDK release archives: with CRLF the shell scripts fail and the Python
+# shebangs break. Windows command scripts are the exception: cmd.exe needs
+# CRLF. PowerShell reads LF, so *.ps1 follows the default.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf

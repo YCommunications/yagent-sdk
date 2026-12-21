@@ -1,0 +1,61 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "generic",
+  "version": "1.5.0",
+  "description": "Conservative default for any CLI: mirrors output line by line, switches to screen snapshots for full-screen programs and in-place redraws, and accepts prompts that carry run context. A yes/no prompt, a password prompt or a short numbered choice list on the row the program waits on becomes a guessed question card. Other recognised prompts get one 'input may be needed' notice. A full-screen agent needs its own profile, which names that agent's screen parser.",
+  "tested_agents": [],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "auto",
+  "line_output": {
+    "strip_input_echo": true
+  },
+  "interrupt": "^C",
+  "input": {
+    "submit": "\r",
+    "mode": "line",
+    "ascii_punctuation": false
+  },
+  "asks": {
+    "idle_ms": 1500,
+    "parsers": [
+      "line"
+    ],
+    "secret": {
+      "patterns": [
+        "^\\[sudo[^\\]]*\\]",
+        "^[^$#%>]*\\b(password|passphrase|pass phrase|passcode|passwd|pin|otp|verification code|one-time code|token|api key|secret)\\b[^$#%>]*[:?](\\s*\\[[^\\]]*\\])?$"
+      ]
+    },
+    "yes_no": {
+      "patterns": [
+        "(^|[\\s(\\[<])[yY]([eE][sS])?\\]?\\s?[/|,]\\s?(\\w[/|,])?\\[?[nN]([oO])?([/|,][^\\s\\])>]*)?(\\s\\[[^\\]]*\\])?[)\\]>]*\\s*[:?>.]*\\s*$",
+        "\\?\\s*\\(([yY]|[yY]es)\\)\\s*$",
+        "^((rm|cp|mv|ln): )?(remove|overwrite|replace|descend into|examine files in directory|override)\\b.*\\?\\s*$"
+      ],
+      "yes": "y",
+      "no": "n"
+    }
+  },
+  "prompt_notice": {
+    "enabled": true,
+    "idle_ms": 2000,
+    "patterns": [
+      "[Pp]ress (Enter|RETURN|any key) to continue\\.?\\s*$"
+    ]
+  },
+  "limits": {
+    "message_bytes": 65536,
+    "idle_flush_ms": 3000,
+    "batch_max_ms": 5000,
+    "message_lines": 500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 40,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

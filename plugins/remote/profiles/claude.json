@@ -1,0 +1,110 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "claude",
+  "version": "1.4.5",
+  "description": "Claude Code (the `claude` CLI). It redraws its screen in place, so its screen is shown as one snapshot message kept up to date \u2014 hidden at start (/claude /screen toggles it). Each final answer comes from Claude itself: y-run starts it with --settings adding Stop and StopFailure hooks that run `y-run hook`, and every phone gets the answer as a normal markdown message, whatever the live screen shows. Started some other way (no hook), the fallback is the screen between your prompt and the input box once it settles. Its permission prompts ('Do you want to proceed?' with '1. Yes / 2. ... / 3. No') and other numbered menus become guessed question cards, answered by typing the option's number \u2014 except a menu with Claude's input box below it (an answer quoting one). Its questions' 'Type something.' option, once chosen, takes your next message as its text; a multi-select question becomes a card with several choices (ticked with Enter, then Submit). Text from the phone goes into its input box \u2014 a multi-line message as one prompt \u2014 except while one of those menus is open; /stop sends Esc (interrupt). A file or picture sent from the phone is saved in a private folder under /tmp and its path is typed after the message's text, as one prompt.",
+  "tested_agents": [
+    "claude 2.1.299: dialog wording, the \u276f/> selection mark and single-digit selection checked against its Select component; layouts as fixtures in test/test_y_run.cpp. Stop/StopFailure hook input with last_assistant_message and --settings checked in 2.1.300. Not yet a recorded live session: check one with `y-run replay`. The folder-trust dialog has no numbers, so it gets a notice, not a card.",
+    "claude 2.1.311: AskUserQuestion layouts read from a live session (Terminal text, as fixtures): a tab row, descriptions under each option, 'N. Type something.' (selecting it focuses an inline field whose text replaces the label), a rule then 'N+1. Chat about this', and for multi-select '[ ]'/'[✔]' checkboxes with an unnumbered 'Submit' row, then 'Ready to submit your answers?'. Enter as the checkbox toggle and a digit for 'Chat about this' are not yet confirmed live.",
+    "claude on Windows 11 arm64 (native claude.exe): driven from a phone through ConPTY - prompts, permission and AskUserQuestion cards (single, multi-select, typed answer), /esc and /stop. The Stop hook's sh command runs because Claude Code runs hooks through Git Bash on Windows."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "screen",
+  "live_screen": false,
+  "interrupt": "\\e",
+  "input": {
+    "submit": "\r",
+    "submit_delay_ms": 150,
+    "mode": "prompt",
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "launch": {
+    "program": "claude",
+    "args": [
+      "--settings",
+      {
+        "hooks": {
+          "Stop": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "\"${YRUN_BIN:-y-run}\" hook --text last_assistant_message --error error --error error_details",
+                  "timeout": 10
+                }
+              ]
+            }
+          ],
+          "StopFailure": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "\"${YRUN_BIN:-y-run}\" hook --text last_assistant_message --error error --error error_details",
+                  "timeout": 10
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "result": {
+    "idle_ms": 2000,
+    "input_row": "^(>|\u276f)( |$)"
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "claude"
+    ],
+    "menu": {
+      "question": "\\?(\\W|$)",
+      "cursor": [
+        "\u276f",
+        ">"
+      ],
+      "answer": "{n}",
+      "context_rows": 8,
+      "input_row": "^(>|\u276f)( |$)",
+      "text_option": "^Type something\\.?$",
+      "checkbox": {
+        "off": "[ ]",
+        "on": "[\u2714]",
+        "toggle": "\\r",
+        "submit": [
+          "Submit",
+          "Next"
+        ]
+      }
+    }
+  },
+  "prompt_notice": {
+    "enabled": true,
+    "idle_ms": 3000,
+    "patterns": [
+      "Enter to (confirm|select|continue)",
+      "Esc to (cancel|exit|go back)"
+    ]
+  },
+  "limits": {
+    "message_bytes": 10240,
+    "idle_flush_ms": 1500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 60,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

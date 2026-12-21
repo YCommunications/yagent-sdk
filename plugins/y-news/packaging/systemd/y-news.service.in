@@ -1,0 +1,35 @@
+# y-news — ynews MCP server (systemd unit, rendered by scripts/install.sh).
+#
+# This is the long-running Y-News service: it serves the ynews MCP endpoint that
+# the llm_bridge Analyst publishes as the /ynews skill. It is NOT a yagentd
+# plugin — it holds no Y session and never touches the plugin socket.
+#
+# Placeholders @VAR@ are substituted by scripts/install.sh for both the
+# per-user (systemctl --user) and system-wide (--system) install modes; do not
+# edit the installed copy by hand — re-run the installer instead.
+#
+#   journalctl --user -u y-news -f     # user-mode logs (or drop --user for --system)
+#   systemctl --user status y-news     # state
+
+[Unit]
+Description=y-news MCP server
+Documentation=https://y-communications.com/docs.html
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+@USER_DIRECTIVE@
+WorkingDirectory=@WORKDIR@
+ExecStart=@PYTHON@ -m y_news.main --config @CONFIG_PATH@
+Restart=on-failure
+RestartSec=5
+
+Environment=PYTHONUNBUFFERED=1
+@HARDENING@
+StandardOutput=append:@LOG_DIR@/y-news.out.log
+StandardError=append:@LOG_DIR@/y-news.err.log
+SyslogIdentifier=y-news
+
+[Install]
+WantedBy=@WANTED_BY@

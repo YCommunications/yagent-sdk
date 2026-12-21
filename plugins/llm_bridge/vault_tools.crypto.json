@@ -1,0 +1,333 @@
+{
+  "tools": [
+    {
+      "capability": "mcp.call",
+      "description": "Fetch real-time and historical OHLCV (open/high/low/close/volume) for one or more market symbols. Use when you need current prices, recent ranges, or before producing a forecast.",
+      "mcp_server": "market",
+      "mcp_tool": "snapshot",
+      "name": "vault_market_snapshot",
+      "parameters_schema": {
+        "properties": {
+          "interval": {
+            "default": "1h",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "1h",
+              "1d"
+            ],
+            "type": "string"
+          },
+          "lookback_hours": {
+            "default": 168,
+            "maximum": 720,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbols"
+        ],
+        "type": "object"
+      },
+      "ttl_seconds": 60
+    },
+    {
+      "capability": "mcp.call",
+      "description": "Produce a short- or long-horizon forecast for one symbol with backtest-calibrated confidence, an additive driver decomposition (drivers without a `_diag_` prefix sum to `confidence`), and an optional `attached_headline` carrying the top correlated news item + its post-event CAR. The response also exposes `calibration.method`, `calibration.n_samples`, `calibration.actual_hit_rate`, and `input_stale_seconds` so the narration stays honest. Use after fetching a snapshot. NEVER call this without a recent market_snapshot for the same symbol.",
+      "mcp_server": "forecast",
+      "mcp_tool": "predict",
+      "name": "vault_forecast",
+      "parameters_schema": {
+        "properties": {
+          "explain": {
+            "default": true,
+            "type": "boolean"
+          },
+          "horizon": {
+            "enum": [
+              "24h",
+              "7d"
+            ],
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "horizon"
+        ],
+        "type": "object"
+      },
+      "ttl_seconds": 60
+    },
+    {
+      "capability": "mcp.call",
+      "description": "Audit the forecast system against reality. Walks recent forecasts whose horizon has elapsed, fetches the actual close from market data, and returns hit_rate, interval_coverage, and a `latest` block (last forecast + the actual outcome). Use when the user asks how accurate the forecasts have been, before making any track-record claim, or to back up a confidence number in narration.",
+      "mcp_server": "forecast",
+      "mcp_tool": "score",
+      "name": "vault_score",
+      "parameters_schema": {
+        "properties": {
+          "horizon": {
+            "default": null,
+            "description": "null = mix both horizons; otherwise filter to one.",
+            "enum": [
+              "24h",
+              "7d",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hours": {
+            "default": 24,
+            "description": "How far back to roll up the scorecard.",
+            "maximum": 720,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "ttl_seconds": 60
+    },
+    {
+      "capability": "mcp.call",
+      "description": "Pull recent headlines relevant to a symbol set. Use to ground any claim about WHY a price moved. Always cite the source URL in your reply.",
+      "mcp_server": "news",
+      "mcp_tool": "fetch",
+      "name": "vault_news",
+      "parameters_schema": {
+        "properties": {
+          "max_items": {
+            "default": 10,
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "since_hours": {
+            "default": 24,
+            "maximum": 168,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbols"
+        ],
+        "type": "object"
+      },
+      "ttl_seconds": 30
+    },
+    {
+      "capability": "mcp.call",
+      "description": "Given a symbol and a recent time window, return the news items with the largest post-headline abnormal price moves (cumulative abnormal return / CAR z-score), weighted by sentiment-sign agreement, with FinBERT sentiment and a rationale. Each item carries an `event_study` block (`car_pct`, `car_zscore`, `post_window_min`, `sign_agree`) and an `input_stale_seconds`/`warnings` freshness signal. Use to answer 'why did X move?'. Surface co-occurrence, not causation.",
+      "mcp_server": "correlate",
+      "mcp_tool": "explain",
+      "name": "vault_correlate",
+      "parameters_schema": {
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "top_k": {
+            "default": 3,
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "window_hours": {
+            "default": 6,
+            "maximum": 168,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "ttl_seconds": 60
+    },
+    {
+      "capability": "custom.watch",
+      "description": "Register a Vault-side watch. Vault evaluates on its own clock and pushes an alert when triggered. Supported condition kinds: price_delta {magnitude} (any move >= magnitude), price_breaks {threshold,direction} (crossing a fixed level), volatility_spike {sigma}, news_event {keyword}. If the user does not specify a duration, set expires_in_hours to 720 (30 days). ALWAYS request user approval before calling this — embed an [[approve:<token>:<label>]] block in your reply and only fire the tool after the user confirms.",
+      "name": "vault_watch",
+      "parameters_schema": {
+        "properties": {
+          "condition": {
+            "oneOf": [
+              {
+                "properties": {
+                  "direction": {
+                    "enum": [
+                      "above",
+                      "below"
+                    ]
+                  },
+                  "kind": {
+                    "const": "price_breaks"
+                  },
+                  "threshold": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "threshold",
+                  "direction"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "const": "price_delta"
+                  },
+                  "magnitude": {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "magnitude"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "const": "volatility_spike"
+                  },
+                  "sigma": {
+                    "maximum": 10,
+                    "minimum": 1,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "sigma"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "keyword": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "news_event"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "keyword"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "confirm_token": {
+            "description": "Required; the token the user confirmed.",
+            "type": "string"
+          },
+          "expires_in_hours": {
+            "default": 720,
+            "maximum": 720,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "condition",
+          "confirm_token"
+        ],
+        "type": "object"
+      },
+      "requires_user_approval": true,
+      "ttl_seconds": 30
+    },
+    {
+      "capability": "custom.watches",
+      "description": "List active Vault-side watches for this session. Use when the user asks what alerts, monitors, watches, or running price checks are currently active.",
+      "name": "vault_watches",
+      "parameters_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "ttl_seconds": 30
+    },
+    {
+      "capability": "custom.unwatch",
+      "description": "Cancel a previously registered Vault-side watch by watch_id. Use when the user asks to stop, cancel, or remove a watch.",
+      "name": "vault_unwatch",
+      "parameters_schema": {
+        "properties": {
+          "watch_id": {
+            "description": "The watch id returned by vault_watch or vault_watches.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "watch_id"
+        ],
+        "type": "object"
+      },
+      "ttl_seconds": 30
+    },
+    {
+      "capability": "custom.alerts",
+      "description": "Drain pending alerts produced by active Vault watches for this session. Use when the user asks whether anything triggered or whether there are new watch alerts.",
+      "name": "vault_alerts",
+      "parameters_schema": {
+        "properties": {
+          "wait_seconds": {
+            "default": 0,
+            "description": "Optional long-poll wait for a new alert before returning.",
+            "maximum": 60,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ttl_seconds": 70
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+mcp>=1.2.0,<2
+# Windows on Arm only: cryptography (mcp -> pyjwt[crypto]) published its last
+# win_arm64 wheel with 46.0.3; every later release would be built from source
+# (Rust + OpenSSL) and fails on a stock machine. This handler does not use the
+# JWT code it backs. Drop the cap once a newer win_arm64 wheel exists.
+cryptography<=46.0.3; sys_platform == "win32" and platform_machine == "ARM64"
+httpx>=0.27.0
+yfinance>=0.2.40
+feedparser>=6.0.10

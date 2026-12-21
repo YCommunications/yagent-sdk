@@ -11,6 +11,8 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+# The SDK keeps each module's example configs in plugins/<module>/dist/.
+!plugins/*/dist/
 downloads/
 eggs/
 .eggs/

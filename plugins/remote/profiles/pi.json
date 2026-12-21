@@ -1,0 +1,88 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "pi",
+  "version": "1.0.6",
+  "description": "Pi (the `pi` coding agent), e.g. with a local llama.cpp router or a models.json endpoint. A full-screen program: its screen is shown as one snapshot message kept up to date — hidden at start (/pi /screen toggles it). Each final answer comes from Pi itself: y-run starts it with a small extension (-e, a file y-run writes for the run) that runs `y-run hook` once a run settles, and every phone gets the answer as a normal markdown message, whatever the live screen shows; an interrupted run sends none. Pi asks no permission before using its tools, so there are no question cards. Text from the phone goes into its editor — a multi-line message as one prompt. A file or picture sent from the phone is saved in a private folder under /tmp and its path is typed after the message's text. /stop sends Esc (interrupt).",
+  "tested_agents": [
+    "pi 1.3.0 (@earendil-works/pi-coding-agent, --offline) with a local llama.cpp server (gpt-oss-120b) via models.json: the extension's agent_end and agent_settled events checked live; the fullscreen TUI checked with `y-run replay`.",
+    "Windows: not yet checked live. The extension starts y-run with Node's spawn (no shell) from YRUN_BIN, which y-run sets to its own path."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "screen",
+  "live_screen": false,
+  "interrupt": "\\e",
+  "input": {
+    "submit": "\r",
+    "submit_delay_ms": 100,
+    "mode": "prompt",
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "launch": {
+    "program": "pi",
+    "args": [
+      "--extension",
+      "{file:extension}"
+    ],
+    "files": {
+      "extension": {
+        "name": "y-run-answers.js",
+        "lines": [
+          "// y-run: hands each final answer of this Pi run to the phone",
+          "// (`y-run hook`). Written by y-run for this run, removed when it ends.",
+          "const { spawn } = require(\"node:child_process\");",
+          "",
+          "module.exports = function (pi) {",
+          "  let last = null;",
+          "  pi.on(\"agent_end\", (event) => {",
+          "    const answers = (event.messages || []).filter((m) => m.role === \"assistant\");",
+          "    last = answers[answers.length - 1] || null;",
+          "  });",
+          "  // agent_end may be followed by retries or queued work: answer once it settles.",
+          "  pi.on(\"agent_settled\", (event) => {",
+          "    const message = last;",
+          "    last = null;",
+          "    if (!message || event.aborted || message.stopReason === \"aborted\") return;",
+          "    const text = (message.content || [])",
+          "      .filter((c) => c.type === \"text\")",
+          "      .map((c) => c.text)",
+          "      .join(\"\\n\\n\");",
+          "    const error = message.stopReason === \"error\" ? message.errorMessage || \"error\" : \"\";",
+          "    if (!text.trim() && !error) return;",
+          "    const payload = JSON.stringify({ text, error });",
+          "    const child = spawn(process.env.YRUN_BIN || \"y-run\", [\"hook\", \"--text\", \"text\", \"--error\", \"error\"], {",
+          "      stdio: [\"pipe\", \"ignore\", \"inherit\"],",
+          "    });",
+          "    const report = (error) => console.error(\"y-run: could not forward Pi answer:\", error);",
+          "    child.on(\"error\", report);",
+          "    child.stdin.on(\"error\", report);",
+          "    child.stdin.end(payload);",
+          "    child.unref();",
+          "  });",
+          "};"
+        ]
+      }
+    }
+  },
+  "prompt_notice": {
+    "enabled": false
+  },
+  "limits": {
+    "message_bytes": 10240,
+    "idle_flush_ms": 1500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 60,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

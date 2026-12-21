@@ -1,0 +1,131 @@
+Y-Agent SDK
+Copyright (c) 2026 Y Communications Corp. All rights reserved.
+
+This notice summarizes the terms under which the parts of the Y-Agent SDK
+may be used. The LICENSE file at the root of the SDK contains the full,
+governing terms, the Y-Agent License 1.0, also published at
+https://y-communications.com/licenses/Y-Agent-License-1.0.html. Where this
+notice and LICENSE differ, LICENSE prevails.
+
+"Y Network" means the Y Communicator applications, the Y-node relay network
+operated by Y Communications Corp., and the Y Agent service through
+which they exchange end-to-end encrypted Y sessions.
+
+1. Source code: may be modified and redistributed
+
+   You may use, copy, modify and redistribute this code, in source or binary
+   form, with or without modification, provided that:
+
+     a. the code, and any work derived from it, is used only with the
+        Y Network;
+     b. redistributions in source form keep the copyright notice at the top
+        of each file, this COPYRIGHT file and the LICENSE file; and
+     c. redistributions in binary form reproduce this COPYRIGHT notice in
+        the documentation or other materials that accompany them.
+
+2. Prebuilt Y Agent binaries: redistributable only unmodified
+
+   yagentd and yagent (yagentd.exe and yagent.exe on Windows) are
+   proprietary. They are provided in binary form only, and their source code
+   is not part of the SDK. You may redistribute them only unmodified, as
+   part of the SDK or of a work covered by section 1. You may not reverse
+   engineer, decompile or disassemble them, except where applicable law
+   expressly permits it.
+
+3. Documentation: may be modified and redistributed
+
+   The README files and the documents in the docs/ directories may be
+   copied, modified and redistributed together with the SDK or with a work covered by
+   section 1.
+
+4. Third-party software
+
+   Some components download or use third-party software, such as the Python
+   packages that the y-news and handler installers place in a virtual
+   environment. That software is not covered by this notice and is licensed
+   by its owners under their own terms.
+
+   The Y-Agent Console's web page (console/web/app.js), yagentd, yagent,
+   y-llm-bridge and y-agent-receptacle include the following software,
+   under the MIT License below:
+
+     Preact (console/web/app.js)
+       Copyright (c) 2015-present Jason Miller
+
+     QR Code generator library (console/web/app.js, yagentd and yagent)
+       Copyright (c) Project Nayuki
+
+     JSON for Modern C++ (yagentd, yagent, y-llm-bridge and
+     y-agent-receptacle)
+       Copyright (c) 2013-2022 Niels Lohmann
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the
+   "Software"), to deal in the Software without restriction, including
+   without limitation the rights to use, copy, modify, merge, publish,
+   distribute, sublicense, and/or sell copies of the Software, and to permit
+   persons to whom the Software is furnished to do so, subject to the
+   following conditions:
+
+   The above copyright notice and this permission notice shall be included
+   in all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+   NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+   USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+   In the Windows package, y-llm-bridge.exe and y-agent-receptacle.exe also
+   include the following software. (On macOS and Linux they use the
+   operating system's libcurl and SQLite, which are not part of the SDK.)
+
+     SQLite (y-agent-receptacle.exe), which is in the public domain.
+
+     curl / libcurl (y-llm-bridge.exe and y-agent-receptacle.exe), under
+     the following notice:
+
+       COPYRIGHT AND PERMISSION NOTICE
+
+       Copyright (c) 1996 - 2026, Daniel Stenberg, <daniel@haxx.se>, and
+       many contributors, see the THANKS file.
+
+       All rights reserved.
+
+       Permission to use, copy, modify, and distribute this software for any
+       purpose with or without fee is hereby granted, provided that the above
+       copyright notice and this permission notice appear in all copies.
+
+       THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+       EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+       MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+       OF THIRD PARTY RIGHTS. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+       HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+       AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+       CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+       SOFTWARE.
+
+       Except as contained in this notice, the name of a copyright holder
+       shall not be used in advertising or otherwise to promote the sale, use
+       or other dealings in this Software without prior written authorization
+       of the copyright holder.
+
+5. Names and trademarks
+
+   These terms grant no right to use the names, logos or trademarks of
+   Y Communications Corp., except to state that a work is used with the
+   Y Network.
+
+6. No warranty
+
+   THE SDK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+   Y COMMUNICATIONS CORP. BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SDK OR THE USE OF OR OTHER DEALINGS
+   IN THE SDK.
+
+Contact: support@y-communications.com

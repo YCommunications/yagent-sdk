@@ -1,0 +1,66 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "goose",
+  "version": "1.1.1",
+  "description": "goose (`goose session`), e.g. with a local Ollama or OpenAI-compatible provider. Its output is plain text, mirrored line by line, its answers included. Its tool approvals in approve modes ('Goose would like to call the above tool, do you allow?' with ● Allow / ○ Always Allow / ○ Deny / ○ Cancel) become guessed cards, answered by moving the selection with the arrow keys and pressing Enter. Text from the phone is its prompt — a multi-line message as one prompt; text is refused while one of those menus is open. A file or picture sent from the phone is saved in a private folder under /tmp and its path is typed after the message's text. /stop sends Ctrl-C.",
+  "tested_agents": [
+    "goose 1.55.0 (`goose session`, GOOSE_MODE=approve) with a local llama.cpp server (gpt-oss-120b): the cliclack approval menu, its arrow keys and the bracketed-paste input checked live and with `y-run replay`.",
+    "Windows: not yet checked live. No hook. If it reads the console raw without VT input mode, the password guard refuses text from the phone (keys still work) until a local profile lists it in input.raw_console_programs."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "line",
+  "line_output": {
+    "strip_input_echo": true,
+    "prompt_patterns": [
+      "^> ?(Enter to send.*)?$"
+    ]
+  },
+  "interrupt": "^C",
+  "input": {
+    "submit": "\r",
+    "mode": "prompt",
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "menu"
+    ],
+    "menu": {
+      "question": "\\?\\s*$",
+      "cursor": [
+        "●"
+      ],
+      "unselected": [
+        "○"
+      ],
+      "answer": "arrows",
+      "context_rows": 8,
+      "input_row": "^>( |$)"
+    }
+  },
+  "prompt_notice": {
+    "enabled": false
+  },
+  "limits": {
+    "message_bytes": 65536,
+    "idle_flush_ms": 3000,
+    "batch_max_ms": 5000,
+    "message_lines": 500,
+    "prompt_budget_bytes": 524288,
+    "messages_per_minute": 30,
+    "screen_lines": 40,
+    "snapshot_interval_ms": 3000
+  },
+  "redact": []
+}

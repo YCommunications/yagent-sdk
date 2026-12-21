@@ -1,0 +1,1152 @@
+#!/usr/bin/env python3
+"""yagent-receptacle-handler — manage drop-in MCP handlers.
+
+Edits the handlers.d/ tree under the receptacle's per-platform config
+dir. Never talks to the running receptacle process — restart it, or ask it
+to reload (SIGHUP; on Windows `sc control <service> paramchange`), for
+changes to take effect.
+
+Subcommands:
+    list                          show enabled / disabled / broken handlers
+    validate <path>               offline schema check on handler.json
+    test     <name|path>          spawn the handler, run initialize + tools/list
+    new      --template T         scaffold a new handler from a template
+             --name N <dest>
+    add      <path>               install a handler directory (a symlink;
+                                  on Windows a directory junction)
+    remove   <name>               uninstall a handler
+    enable   <name>               re-enable a previously disabled handler
+    disable  <name>               park a handler in handlers.d.disabled/
+
+Global flags:
+    --config-dir DIR              override the platform default
+    --schema PATH                 override the schema location
+
+The validator mirrors template/handler.schema.json and the C++ loader in
+src/handlers_dir.cpp. Manifest version 1 only.
+
+List output legend:
+  - ENABLED — manifest in handlers.d/, loaded
+  - disabled — manifest parked in handlers.d.disabled/ or off via config override
+  - BROKEN — manifest present but invalid (load error)
+  - inline — defined in capabilities."mcp.call".servers[] in config.json
+  - shadowed — inline server overridden by a same-name manifest
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import textwrap
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+# ---------------------------------------------------------------------------
+# Output formatting helpers — used by `test` and `validate` to render the
+# launch command and JSON-RPC responses in a way humans can scan quickly.
+# ---------------------------------------------------------------------------
+
+def _term_width(default: int = 80) -> int:
+    return shutil.get_terminal_size((default, 24)).columns
+
+
+def _format_argv(argv: list[str]) -> str:
+    """Render an argv list as a shell-quoted single line: `cmd a 'b c'`.
+    Drops the `['x', 'y']` Python-list appearance the old output had."""
+    return " ".join(shlex.quote(a) for a in argv)
+
+
+def _wrap(text: str, indent: str = "    ", width: int | None = None) -> str:
+    """Word-wrap `text` to the terminal width minus `indent`. Preserves
+    paragraph breaks (blank lines)."""
+    if width is None:
+        width = max(40, _term_width() - len(indent))
+    paragraphs = re.split(r"\n\s*\n", text.strip())
+    out_lines: list[str] = []
+    for p in paragraphs:
+        # Collapse internal newlines so existing line breaks don't lock the
+        # wrap point. Authors writing tool docstrings rarely intend hard
+        # wraps; the receptacle CLI is rendering them, not their editor.
+        collapsed = " ".join(line.strip() for line in p.splitlines() if line.strip())
+        if not collapsed:
+            continue
+        for line in textwrap.wrap(collapsed, width=width):
+            out_lines.append(indent + line)
+        out_lines.append("")  # blank line between paragraphs
+    if out_lines and out_lines[-1] == "":
+        out_lines.pop()
+    return "\n".join(out_lines)
+
+
+def _format_schema_summary(schema: dict) -> list[str]:
+    """Render an MCP input JSON-Schema as `name  type  [required]` rows.
+    Returns one indented line per parameter, or an empty list if no
+    properties (e.g. a no-arg tool)."""
+    if not isinstance(schema, dict):
+        return []
+    props = schema.get("properties")
+    if not isinstance(props, dict) or not props:
+        return []
+    required = set(schema.get("required") or [])
+    rows: list[tuple[str, str, str]] = []
+    for name, spec in props.items():
+        if not isinstance(spec, dict):
+            continue
+        t = spec.get("type", "")
+        if isinstance(t, list):
+            t = "|".join(str(x) for x in t)
+        marker = "required" if name in required else ""
+        if "default" in spec and not marker:
+            marker = f"default: {json.dumps(spec['default'])}"
+        rows.append((str(name), str(t), marker))
+    if not rows:
+        return []
+    name_w = max(len(r[0]) for r in rows)
+    type_w = max(len(r[1]) for r in rows)
+    out = []
+    for name, t, marker in rows:
+        line = f"        {name:<{name_w}}  {t:<{type_w}}"
+        if marker:
+            line += f"  ({marker})"
+        out.append(line)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Paths & layout
+# ---------------------------------------------------------------------------
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+# Schema + templates live under <repo>/template/.
+DEFAULT_SCHEMA = REPO_ROOT / "template" / "handler.schema.json"
+TEMPLATES_DIR  = REPO_ROOT / "template"
+
+
+WINDOWS = os.name == "nt"
+
+
+def default_config_dir() -> Path:
+    if platform.system() == "Darwin":
+        return Path.home() / "Library" / "Application Support" / "com.ycomm.y-agent-receptacle"
+    if WINDOWS:
+        # The receptacle's own default (src/config.cpp). The installed
+        # service keeps its config elsewhere: pass --config-dir.
+        local = os.environ.get("LOCALAPPDATA")
+        base = Path(local) if local else Path.home() / "AppData" / "Local"
+        return base / "Y-agent" / "y-agent-receptacle"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "y-agent-receptacle"
+
+
+# ---------------------------------------------------------------------------
+# handlers.d/ links. A symlink on macOS and Linux. On Windows a directory
+# junction: creating a symlink there needs a privilege (or Developer Mode),
+# a junction does not, and the receptacle follows both alike.
+# ---------------------------------------------------------------------------
+
+def _is_junction(path: Path) -> bool:
+    if not WINDOWS:
+        return False
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return getattr(st, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
+def is_link(path: Path) -> bool:
+    """A symlink or (Windows) a junction — also when its target is gone."""
+    return path.is_symlink() or _is_junction(path)
+
+
+def read_link(path: Path) -> Path:
+    target = os.readlink(path)
+    # Windows reports a junction's target in its NT form.
+    for prefix in ("\\\\?\\", "\\??\\"):
+        if target.startswith(prefix):
+            target = target[len(prefix):]
+            break
+    return Path(target)
+
+
+def make_link(target: Path, link: Path) -> None:
+    if WINDOWS:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link)
+
+
+def remove_link(link: Path) -> None:
+    if _is_junction(link):
+        os.rmdir(link)  # the junction only, never its target's contents
+    else:
+        link.unlink()
+
+
+# ---------------------------------------------------------------------------
+# Manifest validator — mirrors share/.../handler.schema.json and the C++
+# loader. We deliberately do not depend on `jsonschema`; v1 is small and
+# frozen.
+# ---------------------------------------------------------------------------
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+KNOWN_TOP_KEYS = {
+    "manifest_version", "name", "description", "language", "transport",
+    "command", "url", "health", "requirements", "tools",
+    "tool_allowlist", "tool_denylist", "enabled_by_default",
+}
+KNOWN_COMMAND_KEYS = {"argv", "env"}
+KNOWN_HEALTH_KEYS = {"url", "startup_timeout"}
+KNOWN_REQ_KEYS = {"python", "venv", "import_probe", "requirements_file"}
+
+
+@dataclass
+class Manifest:
+    """Validated handler manifest, ready for template expansion."""
+    path: Path
+    name: str
+    transport: str
+    description: str = ""
+    language: str = ""
+    command_argv: list[str] = field(default_factory=list)
+    command_env: dict[str, str] = field(default_factory=dict)
+    url: str = ""
+    requirements_venv: str = ""
+    tool_allowlist: list[str] = field(default_factory=list)
+    tool_denylist: list[str] = field(default_factory=list)
+    enabled_by_default: bool = True
+
+    @property
+    def handler_dir(self) -> Path:
+        return self.path.parent.resolve()
+
+
+class ManifestError(Exception):
+    pass
+
+
+def _err(path: Path, msg: str) -> ManifestError:
+    return ManifestError(f"{path}: {msg}")
+
+
+def _require(j: dict, key: str, path: Path) -> Any:
+    if key not in j:
+        raise _err(path, f"missing required field '{key}'")
+    return j[key]
+
+
+def _check_strings(arr: Any, path: Path, key: str) -> list[str]:
+    if not isinstance(arr, list):
+        raise _err(path, f"'{key}' must be an array of strings")
+    out = []
+    for i, v in enumerate(arr):
+        if not isinstance(v, str) or not v:
+            raise _err(path, f"'{key}[{i}]' must be a non-empty string")
+        out.append(v)
+    return out
+
+
+def load_manifest(path: Path) -> Manifest:
+    """Parse + validate a handler.json. Raises ManifestError on any
+    deviation from the schema or the C++ loader's expectations."""
+    if not path.exists():
+        raise _err(path, "file not found")
+    try:
+        j = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise _err(path, f"invalid JSON: {e}") from e
+    if not isinstance(j, dict):
+        raise _err(path, "top-level must be an object")
+
+    unknown = set(j.keys()) - KNOWN_TOP_KEYS
+    if unknown:
+        raise _err(path, f"unknown top-level key(s): {sorted(unknown)}")
+
+    mv = _require(j, "manifest_version", path)
+    if mv != 1:
+        raise _err(path, f"unsupported manifest_version (want 1, got {mv!r})")
+
+    name = _require(j, "name", path)
+    if not isinstance(name, str) or not NAME_RE.match(name) or len(name) > 64:
+        raise _err(path, f"'name' must match [a-z][a-z0-9_]* and be ≤64 chars (got {name!r})")
+
+    transport = _require(j, "transport", path)
+    if transport not in ("stdio", "http"):
+        raise _err(path, f"'transport' must be 'stdio' or 'http' (got {transport!r})")
+
+    m = Manifest(path=path, name=name, transport=transport)
+    if "description" in j:
+        if not isinstance(j["description"], str):
+            raise _err(path, "'description' must be a string")
+        m.description = j["description"]
+    if "language" in j:
+        if not isinstance(j["language"], str):
+            raise _err(path, "'language' must be a string")
+        m.language = j["language"]
+    if "enabled_by_default" in j:
+        if not isinstance(j["enabled_by_default"], bool):
+            raise _err(path, "'enabled_by_default' must be a boolean")
+        m.enabled_by_default = j["enabled_by_default"]
+
+    # command
+    has_command = False
+    if "command" in j:
+        cmd = j["command"]
+        if not isinstance(cmd, dict):
+            raise _err(path, "'command' must be an object")
+        unknown = set(cmd.keys()) - KNOWN_COMMAND_KEYS
+        if unknown:
+            raise _err(path, f"unknown command key(s): {sorted(unknown)}")
+        argv = _require(cmd, "argv", path)
+        m.command_argv = _check_strings(argv, path, "command.argv")
+        if not m.command_argv:
+            raise _err(path, "'command.argv' must not be empty")
+        if "env" in cmd:
+            env = cmd["env"]
+            if not isinstance(env, dict):
+                raise _err(path, "'command.env' must be an object")
+            for k, v in env.items():
+                if not isinstance(v, str):
+                    raise _err(path, f"'command.env.{k}' must be a string")
+                m.command_env[k] = v
+        has_command = True
+
+    # url
+    if "url" in j:
+        if not isinstance(j["url"], str):
+            raise _err(path, "'url' must be a string")
+        m.url = j["url"]
+
+    if transport == "stdio" and not has_command:
+        raise _err(path, "transport 'stdio' requires 'command'")
+    if transport == "http" and not has_command and not m.url:
+        raise _err(path, "transport 'http' requires 'command' or 'url'")
+
+    # requirements (only venv is consumed today)
+    if "requirements" in j:
+        req = j["requirements"]
+        if not isinstance(req, dict):
+            raise _err(path, "'requirements' must be an object")
+        unknown = set(req.keys()) - KNOWN_REQ_KEYS
+        if unknown:
+            raise _err(path, f"unknown requirements key(s): {sorted(unknown)}")
+        if "venv" in req:
+            if not isinstance(req["venv"], str):
+                raise _err(path, "'requirements.venv' must be a string")
+            m.requirements_venv = req["venv"]
+        for k in ("python", "import_probe", "requirements_file"):
+            if k in req and not isinstance(req[k], str):
+                raise _err(path, f"'requirements.{k}' must be a string")
+
+    if "tools" in j:
+        if not isinstance(j["tools"], list):
+            raise _err(path, "'tools' must be an array")
+        for i, t in enumerate(j["tools"]):
+            if not isinstance(t, dict) or "name" not in t \
+                    or not isinstance(t["name"], str) or not t["name"]:
+                raise _err(path, f"'tools[{i}]' must be an object with non-empty 'name'")
+    if "tool_allowlist" in j:
+        m.tool_allowlist = _check_strings(j["tool_allowlist"], path, "tool_allowlist")
+    if "tool_denylist" in j:
+        m.tool_denylist = _check_strings(j["tool_denylist"], path, "tool_denylist")
+
+    if "health" in j:
+        h = j["health"]
+        if not isinstance(h, dict):
+            raise _err(path, "'health' must be an object")
+        unknown = set(h.keys()) - KNOWN_HEALTH_KEYS
+        if unknown:
+            raise _err(path, f"unknown health key(s): {sorted(unknown)}")
+
+    return m
+
+
+# ---------------------------------------------------------------------------
+# Template expansion — mirror src/handlers_dir.cpp::expand_template.
+# ---------------------------------------------------------------------------
+
+VAR_RE = re.compile(r"\$\{([^}]*)\}")
+VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def resolve_python(handler_dir: Path, venv_rel: str) -> str:
+    """Mirror of resolve_python() in handlers_dir.cpp."""
+    if WINDOWS:
+        venv_python, path_names = Path("Scripts") / "python.exe", ("python", "python3", "py")
+    else:
+        venv_python, path_names = Path("bin") / "python3", ("python3",)
+    if venv_rel:
+        cand = handler_dir / venv_rel / venv_python
+        if cand.exists():
+            return str(cand)
+    for name in path_names:
+        found = shutil.which(name)
+        if found:
+            return found
+    return ""
+
+
+def expand_template(
+    s: str,
+    subs: dict[str, str],
+    allowed_passthrough: set[str],
+    env: dict[str, str],
+) -> str:
+    """Drop-in equivalent of expand_template() in handlers_dir.cpp."""
+    def replace(m: re.Match) -> str:
+        spec = m.group(1)
+        if ":-" in spec:
+            name, fallback = spec.split(":-", 1)
+            has_fallback = True
+        else:
+            name, fallback, has_fallback = spec, "", False
+        if not name or not VAR_NAME_RE.match(name):
+            raise ManifestError(f"invalid variable name in '${{{spec}}}'")
+        if name in subs:
+            return subs[name]
+        if name not in allowed_passthrough:
+            if has_fallback:
+                return fallback
+            raise ManifestError(
+                f"variable '{name}' is not in allowed_passthrough_vars; "
+                f"either add it to config.json or use ${{{name}:-default}}"
+            )
+        host_val = env.get(name, "")
+        if not host_val and has_fallback:
+            return fallback
+        return host_val
+
+    return VAR_RE.sub(replace, s)
+
+
+def expand_manifest_command(
+    m: Manifest,
+    allowed_passthrough: set[str],
+    env: dict[str, str],
+) -> tuple[list[str], dict[str, str]]:
+    handler_dir = m.handler_dir
+    subs = {
+        "HANDLER_DIR": str(handler_dir),
+        "PYTHON":      resolve_python(handler_dir, m.requirements_venv),
+    }
+    argv = [expand_template(a, subs, allowed_passthrough, env) for a in m.command_argv]
+    env_out = {
+        k: expand_template(v, subs, allowed_passthrough, env)
+        for k, v in m.command_env.items()
+    }
+    return argv, env_out
+
+
+# ---------------------------------------------------------------------------
+# Config: pick up allowed_passthrough_vars + handlers.<name>.enabled
+# overrides. Same permissive parsing as src/config.cpp — silently ignore
+# unknown / mistyped fields.
+# ---------------------------------------------------------------------------
+
+@dataclass
+class InlineServer:
+    """A server defined inline in config.json's capabilities."mcp.call".servers[],
+    not via a handlers.d/ manifest. Surfaced by `list` for completeness."""
+    name: str
+    transport: str
+    command: list[str] = field(default_factory=list)
+    url: str = ""
+
+
+@dataclass
+class ReceptacleConfig:
+    allowed_passthrough: set[str] = field(default_factory=set)
+    handler_overrides: dict[str, bool] = field(default_factory=dict)
+    inline_servers: list[InlineServer] = field(default_factory=list)
+
+
+def read_config(config_dir: Path) -> ReceptacleConfig:
+    c = ReceptacleConfig()
+    cfg_path = config_dir / "config.json"
+    if not cfg_path.exists():
+        return c
+    try:
+        j = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return c
+    if not isinstance(j, dict):
+        return c
+    apv = j.get("allowed_passthrough_vars")
+    if isinstance(apv, list):
+        c.allowed_passthrough = {v for v in apv if isinstance(v, str)}
+    handlers = j.get("handlers")
+    if isinstance(handlers, dict):
+        for k, v in handlers.items():
+            if isinstance(v, dict) and isinstance(v.get("enabled"), bool):
+                c.handler_overrides[k] = v["enabled"]
+    caps = j.get("capabilities")
+    if isinstance(caps, dict):
+        mcp_call = caps.get("mcp.call")
+        if isinstance(mcp_call, dict):
+            servers = mcp_call.get("servers")
+            if isinstance(servers, list):
+                for s in servers:
+                    if not isinstance(s, dict):
+                        continue
+                    name = s.get("name")
+                    transport = s.get("transport", "stdio")
+                    if not isinstance(name, str) or not name:
+                        continue
+                    cmd = s.get("command") or []
+                    if not isinstance(cmd, list):
+                        cmd = []
+                    cmd = [x for x in cmd if isinstance(x, str)]
+                    url = s.get("url") if isinstance(s.get("url"), str) else ""
+                    c.inline_servers.append(InlineServer(
+                        name=name,
+                        transport=transport if isinstance(transport, str) else "stdio",
+                        command=cmd,
+                        url=url,
+                    ))
+    return c
+
+
+# ---------------------------------------------------------------------------
+# handlers.d / handlers.d.disabled walking
+# ---------------------------------------------------------------------------
+
+@dataclass
+class HandlerEntry:
+    name: str                  # manifest name if loaded, else dir name
+    dir_name: str              # the actual directory name in handlers.d/
+    location: str              # "enabled" | "disabled"
+    path: Path                 # symlink or dir under handlers.d{,.disabled}/
+    manifest: Manifest | None
+    error: str | None          # set if manifest failed to load
+
+
+def _scan_dir(handlers_dir: Path, location: str) -> list[HandlerEntry]:
+    entries: list[HandlerEntry] = []
+    if not handlers_dir.exists():
+        return entries
+    for child in sorted(handlers_dir.iterdir()):
+        if child.name.startswith("."):
+            continue
+        if not child.is_dir():
+            continue
+        manifest_path = child / "handler.json"
+        if not manifest_path.exists():
+            entries.append(HandlerEntry(
+                name=child.name, dir_name=child.name, location=location,
+                path=child, manifest=None,
+                error="no handler.json in directory",
+            ))
+            continue
+        try:
+            m = load_manifest(manifest_path)
+            entries.append(HandlerEntry(
+                name=m.name, dir_name=child.name, location=location,
+                path=child, manifest=m, error=None,
+            ))
+        except ManifestError as e:
+            entries.append(HandlerEntry(
+                name=child.name, dir_name=child.name, location=location,
+                path=child, manifest=None, error=str(e),
+            ))
+    return entries
+
+
+def scan_handlers(config_dir: Path) -> list[HandlerEntry]:
+    return (
+        _scan_dir(config_dir / "handlers.d",          "enabled") +
+        _scan_dir(config_dir / "handlers.d.disabled", "disabled")
+    )
+
+
+# ---------------------------------------------------------------------------
+# Subcommands
+# ---------------------------------------------------------------------------
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    target = Path(args.path).resolve()
+    if target.is_dir():
+        target = target / "handler.json"
+    try:
+        m = load_manifest(target)
+    except ManifestError as e:
+        print(f"INVALID: {e}", file=sys.stderr)
+        return 2
+    cfg = read_config(args.config_dir)
+    # Dry-run template expansion to catch unresolved vars.
+    try:
+        argv, env = expand_manifest_command(m, cfg.allowed_passthrough, os.environ)
+    except ManifestError as e:
+        print(f"INVALID (template expansion): {e}", file=sys.stderr)
+        return 2
+    print(f"OK  {m.name}  ({m.transport})")
+    print(f"    manifest: {m.path}")
+    if m.transport == "stdio":
+        print(f"    launch:   {_format_argv(argv)}")
+    elif m.url:
+        url = expand_template(m.url, {
+            "HANDLER_DIR": str(m.handler_dir),
+            "PYTHON":      resolve_python(m.handler_dir, m.requirements_venv),
+        }, cfg.allowed_passthrough, os.environ)
+        print(f"    url:      {url}")
+    for k, v in env.items():
+        print(f"    env:      {k}={v}")
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    entries = scan_handlers(args.config_dir)
+    cfg = read_config(args.config_dir)
+
+    if not entries and not cfg.inline_servers:
+        print(f"(no handlers under {args.config_dir}/handlers.d{{,.disabled}} "
+              f"and no inline servers in config.json)")
+        return 0
+
+    # Names defined by manifests; any inline server with the same name is
+    # overridden by the manifest (matches src/handlers_dir.cpp behavior).
+    manifest_names = {e.manifest.name for e in entries if e.manifest}
+
+    # status column resolution:
+    #   BROKEN     — manifest missing / invalid
+    #   disabled   — in handlers.d.disabled/  OR  override says off
+    #                  OR  enabled_by_default=false with no override
+    #                  OR  inline server shadowed by a manifest of the same name
+    #   ENABLED    — would be loaded by the receptacle
+    #   inline     — defined in config.json (no manifest); the receptacle
+    #                  loads these unconditionally, ahead of handlers.d/.
+    print(f"{'STATUS':<10}  {'NAME':<18}  {'TRANSPORT':<7}  SOURCE")
+    print(f"{'-'*10}  {'-'*18}  {'-'*7}  {'-'*30}")
+    for e in entries:
+        if e.error:
+            status = "BROKEN"
+        elif e.location == "disabled":
+            status = "disabled"
+        else:
+            assert e.manifest is not None
+            override = cfg.handler_overrides.get(e.manifest.name)
+            enabled = e.manifest.enabled_by_default if override is None else override
+            status = "ENABLED" if enabled else "disabled"
+        name = e.manifest.name if e.manifest else e.dir_name
+        transport = e.manifest.transport if e.manifest else "?"
+        print(f"{status:<10}  {name:<18}  {transport:<7}  {e.path}")
+        if e.error:
+            print(f"            └─ {e.error}")
+    for s in cfg.inline_servers:
+        status = "shadowed" if s.name in manifest_names else "inline"
+        source = " ".join(s.command) if s.command else s.url or "(operator-managed)"
+        # Truncate long argv for readability.
+        if len(source) > 72:
+            source = source[:69] + "..."
+        print(f"{status:<10}  {s.name:<18}  {s.transport:<7}  {source}")
+    return 0
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    src = Path(args.path).resolve()
+    if not src.is_dir():
+        print(f"error: {src}: not a directory", file=sys.stderr)
+        return 1
+    manifest_path = src / "handler.json"
+    try:
+        m = load_manifest(manifest_path)
+    except ManifestError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+    handlers_d = args.config_dir / "handlers.d"
+    disabled_d = args.config_dir / "handlers.d.disabled"
+    handlers_d.mkdir(parents=True, exist_ok=True)
+
+    # Reject name collisions (any location).
+    for e in scan_handlers(args.config_dir):
+        if e.manifest and e.manifest.name == m.name and e.path.resolve() != src:
+            print(
+                f"error: handler '{m.name}' already installed at {e.path} "
+                f"(resolves to {e.path.resolve()})",
+                file=sys.stderr,
+            )
+            return 1
+
+    # If the dir name in handlers.d/ would collide with an existing dir
+    # pointing somewhere else, bail.
+    dest = handlers_d / m.name
+    if is_link(dest) or dest.exists():
+        existing = dest.resolve() if dest.exists() else read_link(dest)
+        if existing == src:
+            print(f"already installed: {dest} -> {src}")
+            return 0
+        print(
+            f"error: {dest} already exists and points at {existing}",
+            file=sys.stderr,
+        )
+        return 1
+
+    # If we're re-adding something previously disabled with the same source,
+    # just move it back.
+    parked = disabled_d / m.name
+    if is_link(parked) and read_link(parked).resolve() == src:
+        parked.rename(dest)
+        print(f"re-enabled (moved {parked} -> {dest})")
+        return 0
+
+    make_link(src, dest)
+    print(f"installed: {dest} -> {src}  (name={m.name}, transport={m.transport})")
+    return 0
+
+
+def _resolve_by_name(args: argparse.Namespace, name: str,
+                     locations: tuple[str, ...]) -> HandlerEntry | None:
+    for e in scan_handlers(args.config_dir):
+        if e.location not in locations:
+            continue
+        if e.name == name or e.dir_name == name:
+            return e
+    return None
+
+
+def cmd_remove(args: argparse.Namespace) -> int:
+    entry = _resolve_by_name(args, args.name, ("enabled", "disabled"))
+    if entry is None:
+        print(f"error: no handler named '{args.name}'", file=sys.stderr)
+        return 1
+    if is_link(entry.path):
+        remove_link(entry.path)
+        print(f"removed symlink: {entry.path}")
+        return 0
+    # Non-symlink dir: refuse — the operator placed real content here, we
+    # don't want to delete the only copy.
+    print(
+        f"error: {entry.path} is a real directory (not a symlink); "
+        f"refusing to delete. Move it elsewhere or remove manually.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def cmd_disable(args: argparse.Namespace) -> int:
+    entry = _resolve_by_name(args, args.name, ("enabled",))
+    if entry is None:
+        print(f"error: no enabled handler named '{args.name}'", file=sys.stderr)
+        return 1
+    disabled_d = args.config_dir / "handlers.d.disabled"
+    disabled_d.mkdir(parents=True, exist_ok=True)
+    dest = disabled_d / entry.dir_name
+    if dest.exists() or is_link(dest):
+        print(f"error: {dest} already exists", file=sys.stderr)
+        return 1
+    entry.path.rename(dest)
+    print(f"disabled: {entry.path} -> {dest}")
+    return 0
+
+
+def cmd_enable(args: argparse.Namespace) -> int:
+    entry = _resolve_by_name(args, args.name, ("disabled",))
+    if entry is None:
+        print(f"error: no disabled handler named '{args.name}'", file=sys.stderr)
+        return 1
+    handlers_d = args.config_dir / "handlers.d"
+    handlers_d.mkdir(parents=True, exist_ok=True)
+    dest = handlers_d / entry.dir_name
+    if dest.exists() or is_link(dest):
+        print(f"error: {dest} already exists", file=sys.stderr)
+        return 1
+    entry.path.rename(dest)
+    print(f"enabled: {entry.path} -> {dest}")
+    return 0
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    """Spawn the handler the same way the receptacle would, send
+    initialize + tools/list, print the parsed response. stdio only;
+    transport=http needs a running upstream so we just print the URL."""
+    arg = args.name
+    # Path? Use directly. Name? Look up.
+    p = Path(arg).expanduser()
+    if p.is_dir() or p.name == "handler.json":
+        manifest_path = p if p.is_file() else p / "handler.json"
+        try:
+            m = load_manifest(manifest_path)
+        except ManifestError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+    else:
+        entry = _resolve_by_name(args, arg, ("enabled", "disabled"))
+        if entry is None or entry.manifest is None:
+            print(f"error: no handler named '{arg}'", file=sys.stderr)
+            return 1
+        m = entry.manifest
+
+    cfg = read_config(args.config_dir)
+    try:
+        argv, env_extra = expand_manifest_command(m, cfg.allowed_passthrough, os.environ)
+    except ManifestError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+    # Common header — works for both transports.
+    print(f"Handler:  {m.name}  ({m.transport})")
+    print(f"Manifest: {m.path}")
+    if m.description:
+        print(f"          {m.description}")
+    print()
+
+    if m.transport == "http":
+        url = m.url or "(operator-managed — start it manually and curl)"
+        print(f"URL:      {url}")
+        if argv:
+            print(f"Launch:   {_format_argv(argv)}")
+        for k, v in env_extra.items():
+            print(f"Env:      {k}={v}")
+        print()
+        print("(test for http transport is not implemented; run the server "
+              "and curl it directly)")
+        return 0
+
+    # Spawn stdio child, do initialize handshake + tools/list.
+    print(f"Launch:   {_format_argv(argv)}")
+    for k, v in env_extra.items():
+        print(f"Env:      {k}={v}")
+    print()
+    child_env = {**os.environ, **env_extra}
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=child_env,
+            bufsize=0,
+        )
+    except OSError as e:
+        print(f"error: failed to spawn {argv[0]}: {e}", file=sys.stderr)
+        return 1
+    assert proc.stdin is not None and proc.stdout is not None
+
+    def send(obj: dict) -> None:
+        line = (json.dumps(obj) + "\n").encode()
+        proc.stdin.write(line)
+        proc.stdin.flush()
+
+    # Minimal line-based JSON-RPC reader (handlers we ship are
+    # newline-delimited; MCP's framed mode isn't used here). A thread reads
+    # the lines: select() works on pipes only on POSIX, not on Windows.
+    import queue
+    lines: "queue.Queue[bytes]" = queue.Queue()
+
+    def pump() -> None:
+        for line in iter(proc.stdout.readline, b""):
+            lines.put(line)
+        lines.put(b"")  # end of output
+
+    threading.Thread(target=pump, daemon=True).start()
+
+    def recv_one(timeout: float = 10.0) -> dict | None:
+        deadline = __import__("time").monotonic() + timeout
+        while True:
+            remaining = deadline - __import__("time").monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                line = lines.get(timeout=remaining)
+            except queue.Empty:
+                return None
+            if not line:
+                return None
+            try:
+                return json.loads(line.decode())
+            except json.JSONDecodeError:
+                continue  # a non-JSON line (a log line on stdout); skip it
+
+    send({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "yagent-handler-test", "version": "0"},
+        },
+    })
+    init_resp = recv_one()
+    if init_resp is None:
+        proc.kill()
+        stderr = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+        print("error: initialize timed out or server exited", file=sys.stderr)
+        if stderr:
+            print(f"stderr:\n{stderr}", file=sys.stderr)
+        return 1
+    server_info = init_resp.get("result", {}).get("serverInfo", {}) or {}
+    sname = server_info.get("name", "?")
+    sver  = server_info.get("version", "?")
+    print(f"initialize  →  ok  ({sname} v{sver})")
+
+    send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    tools_resp = recv_one()
+    if tools_resp is None:
+        proc.kill()
+        stderr = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+        print("error: tools/list timed out", file=sys.stderr)
+        if stderr:
+            print(f"stderr:\n{stderr}", file=sys.stderr)
+        return 1
+    tools = tools_resp.get("result", {}).get("tools", [])
+    print(f"tools/list  →  {len(tools)} tool(s)")
+    print()
+    for t in tools:
+        name = t.get("name", "?")
+        desc = (t.get("description") or "").strip()
+        schema = t.get("inputSchema") or {}
+        print(f"  {name}")
+        if desc:
+            print(_wrap(desc, indent="      "))
+        param_rows = _format_schema_summary(schema)
+        if param_rows:
+            print("      parameters:")
+            for row in param_rows:
+                print(row)
+        print()
+
+    proc.terminate()
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# `new` — scaffold a handler from a template under template/<template>/.
+#
+# Substitutes {{NAME}}, {{DESCRIPTION}}, {{YEAR}} verbatim in every file's
+# content. Preserves executable bits on the original files (smoke.sh,
+# server.py etc. stay runnable). Refuses to overwrite an existing
+# destination directory.
+# ---------------------------------------------------------------------------
+
+_AVAILABLE_TEMPLATES = ("python-stdio", "cpp-http")
+
+
+def _substitute(content: str, subs: dict[str, str]) -> str:
+    out = content
+    for k, v in subs.items():
+        out = out.replace("{{" + k + "}}", v)
+    return out
+
+
+def _strip_tpl_suffix(rel: Path) -> Path:
+    """`README.md.tpl` → `README.md` (preserve everything else).
+
+    The `.tpl` suffix lives only on template-source files whose
+    pre-substitution form would confuse tooling that keys off the real
+    extension — most notably `*.md.tpl` files containing `{{NAME}}`
+    placeholders that markdown linters / GitHub Linguist / MkDocs would
+    otherwise try to render as broken markdown."""
+    if rel.suffix == ".tpl":
+        return rel.with_suffix("")
+    return rel
+
+
+# Names whose presence anywhere in a template's relative path means
+# "skip — this is transient build/cache state, not a source file." If an
+# operator accidentally ran cmake/pip/etc. inside a template dir, those
+# directories must not be copied verbatim into every scaffolded handler
+# (which used to leak a stale CMakeCache.txt pointing at the template's
+# build path, breaking the scaffold's own cmake step).
+_COPY_SKIP_NAMES = frozenset({
+    "build",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    "_deps",
+    "_vendor",
+    ".git",
+    ".DS_Store",
+    "node_modules",
+    ".mypy_cache",
+    ".ruff_cache",
+})
+
+
+def _should_skip(rel: Path) -> bool:
+    return any(part in _COPY_SKIP_NAMES for part in rel.parts)
+
+
+def _copy_template(src: Path, dst: Path, subs: dict[str, str]) -> None:
+    """Walk src/, substitute placeholders in every file's content,
+    recreate the tree at dst/. Preserves executable bits. Strips the
+    `.tpl` suffix from any file that has one. Skips transient
+    build/cache directories that may exist if someone ran cmake / pip /
+    python -m venv inside the template tree by mistake."""
+    for child in src.rglob("*"):
+        rel = child.relative_to(src)
+        if _should_skip(rel):
+            continue
+        target = dst / _strip_tpl_suffix(rel)
+        if child.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            text = child.read_text(encoding="utf-8")
+            # newline="": the template's line ends as they are (no CRLF on
+            # Windows).
+            target.write_text(_substitute(text, subs), encoding="utf-8", newline="")
+        except UnicodeDecodeError:
+            # Binary file — copy verbatim, no substitution.
+            target.write_bytes(child.read_bytes())
+        # Preserve executable bit.
+        mode = child.stat().st_mode
+        target.chmod(mode)
+
+
+def cmd_new(args: argparse.Namespace) -> int:
+    if args.template not in _AVAILABLE_TEMPLATES:
+        print(f"error: unknown template '{args.template}'; "
+              f"available: {', '.join(_AVAILABLE_TEMPLATES)}",
+              file=sys.stderr)
+        return 1
+    if not NAME_RE.match(args.name) or len(args.name) > 64:
+        print(f"error: --name '{args.name}' must match [a-z][a-z0-9_]* "
+              f"and be ≤64 chars", file=sys.stderr)
+        return 1
+    template_src = TEMPLATES_DIR / args.template
+    if not template_src.is_dir():
+        print(f"error: template dir not found at {template_src}", file=sys.stderr)
+        return 1
+
+    dest_root = Path(args.dest_dir).expanduser().resolve()
+    if dest_root.exists() and not dest_root.is_dir():
+        print(f"error: {dest_root} exists and is not a directory",
+              file=sys.stderr)
+        return 1
+    out_dir = dest_root / f"{args.name}_mcp"
+    if out_dir.exists():
+        print(f"error: {out_dir} already exists — refusing to overwrite",
+              file=sys.stderr)
+        return 1
+
+    description = args.description or f"{args.name} MCP handler (scaffolded)."
+    subs = {
+        "NAME":        args.name,
+        "DESCRIPTION": description,
+        "YEAR":        str(__import__("datetime").date.today()),
+    }
+
+    out_dir.mkdir(parents=True)
+    _copy_template(template_src, out_dir, subs)
+
+    # Sanity: confirm the scaffold validates so the operator catches a
+    # broken template immediately.
+    try:
+        load_manifest(out_dir / "handler.json")
+    except ManifestError as e:
+        print(f"warning: scaffold produced an invalid manifest: {e}",
+              file=sys.stderr)
+        # Don't delete — leave the partial scaffold for inspection.
+        return 1
+
+    print(f"scaffolded {args.template} handler at: {out_dir}")
+    print(f"  next steps:")
+    if args.template == "python-stdio":
+        print(f"    cd {out_dir}")
+        if WINDOWS:
+            print(f"    py -3 -m venv .venv")
+            print(f"    .venv\\Scripts\\python.exe -m pip install -r requirements.txt")
+            print(f"    .venv\\Scripts\\python.exe tests\\smoke.py")
+        else:
+            print(f"    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
+            print(f"    .venv/bin/python3 tests/smoke.py")
+    elif args.template == "cpp-http":
+        print(f"    cd {out_dir}")
+        print(f"    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j")
+        print(f"    tests/smoke.sh")
+    print(f"  install:")
+    print(f"    {Path(sys.argv[0]).name} add {out_dir}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Argument parsing
+# ---------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="yagent-receptacle-handler",
+        description="Manage drop-in MCP handlers for y-agent-receptacle.",
+    )
+    p.add_argument(
+        "--config-dir", type=Path, default=default_config_dir(),
+        help=f"Receptacle config dir (default: {default_config_dir()})",
+    )
+    p.add_argument(
+        "--schema", type=Path, default=DEFAULT_SCHEMA,
+        help="Path to handler.schema.json (informational; validator is built-in)",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("list", help="show enabled / disabled / broken handlers")
+    s.set_defaults(func=cmd_list)
+
+    s = sub.add_parser("validate", help="offline schema check on a handler.json")
+    s.add_argument("path", help="path to handler dir OR handler.json")
+    s.set_defaults(func=cmd_validate)
+
+    s = sub.add_parser("test", help="spawn handler, run initialize + tools/list")
+    s.add_argument("name", help="handler name OR path to handler dir / handler.json")
+    s.set_defaults(func=cmd_test)
+
+    s = sub.add_parser("new", help="scaffold a new handler from a template")
+    s.add_argument("--template", required=True,
+                   choices=list(_AVAILABLE_TEMPLATES),
+                   help="template to use")
+    s.add_argument("--name", required=True,
+                   help="handler name, [a-z][a-z0-9_]*, ≤64 chars")
+    s.add_argument("--description", default="",
+                   help="optional one-line description (default: synthesised)")
+    s.add_argument("dest_dir",
+                   help="parent directory to create <name>_mcp/ in")
+    s.set_defaults(func=cmd_new)
+
+    s = sub.add_parser("add", help="install a handler directory (symlink)")
+    s.add_argument("path", help="path to the handler dir (containing handler.json)")
+    s.set_defaults(func=cmd_add)
+
+    s = sub.add_parser("remove", help="uninstall a handler (delete its symlink)")
+    s.add_argument("name", help="handler name")
+    s.set_defaults(func=cmd_remove)
+
+    s = sub.add_parser("enable", help="re-enable a previously disabled handler")
+    s.add_argument("name", help="handler name")
+    s.set_defaults(func=cmd_enable)
+
+    s = sub.add_parser("disable", help="park a handler in handlers.d.disabled/")
+    s.add_argument("name", help="handler name")
+    s.set_defaults(func=cmd_disable)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    args.config_dir = Path(args.config_dir).expanduser().resolve()
+    try:
+        return args.func(args)
+    except ManifestError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

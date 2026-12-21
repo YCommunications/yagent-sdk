@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "$comment": [
+    "Windows only: libcurl and sqlite3 for a stand-alone build of",
+    "y-agent-receptacle with the vcpkg toolchain and a static triplet",
+    "(<arch>-windows-static), which ..\\build.bat passes. macOS and Linux use",
+    "the system libraries and never read this file. curl's 'ssl' feature is",
+    "Schannel on Windows: no OpenSSL, and the Windows certificate store is",
+    "trusted."
+  ],
+  "dependencies": [
+    {
+      "name": "curl",
+      "default-features": false,
+      "features": [
+        "ssl"
+      ]
+    },
+    "sqlite3"
+  ],
+  "builtin-baseline": "4702e381dbbd9b54d3f7e1eb565cd8981c1814cd"
+}
