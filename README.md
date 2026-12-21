@@ -19,7 +19,8 @@ The latest release of the Y-Agent SDK can be found on the Releases page on GitHu
 
 - Current Version: v1.0.10
 - Date: 2026-12-21
-- Release Notes: [v1.0.10](https://github.com/Y-Agent-SDK/releases/tag/v1.0.10)
+- Release: [v1.0.10](https://github.com/YCommunications/yagent-sdk/releases/tag/v1.0.10)
+- Release Notes: No change log because this is the first public release.
 
 ## Requirements
 
