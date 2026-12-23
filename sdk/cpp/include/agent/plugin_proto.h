@@ -62,7 +62,7 @@ namespace agent::plugin
     // The SDK release these sources belong to: what the SDK's plugins report
     // for --version and send as Register.sdk_version. Keep in step with the
     // package's VERSION file.
-    inline constexpr const char *kSdkVersion = "1.0.10";
+    inline constexpr const char *kSdkVersion = "1.0.11";
 
     // Hard ceiling enforced by the framing reader (unless media/1 raised the
     // connection's to kMaxMediaFrameBytes, which is decode()'s own limit).

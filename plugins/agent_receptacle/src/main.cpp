@@ -206,6 +206,7 @@ namespace
 {
 int run_receptacle(std::string config_path, const std::string &plugin_token_override)
 {
+    util::stamp_log_lines("y-agent-receptacle");
     if (config_path.empty())
     {
         if (const char *env = std::getenv("Y_AGENT_RECEPTACLE_CONFIG");

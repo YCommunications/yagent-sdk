@@ -37,6 +37,7 @@
 #include <optional>
 #include <regex>
 #include <set>
+#include <thread>
 
 namespace yrun
 {
@@ -540,12 +541,13 @@ namespace yrun
             std::optional<std::regex> result_echo_;
             // The program hands over its own answers (the profile's launch
             // hook, or a first `answer` request): the screen fallback is off.
+            AskSteps steps_; // its hooks' (Antigravity)
             bool hook_answers_ = false;
             std::uint64_t sync_since_ = 0; // a synchronized update began (detect waits)
             // The profile's launch files (a hook settings file, an extension),
             // in a private directory that lives as long as the run.
             std::string launch_dir_;
-            std::vector<std::string> launch_files_;
+            std::vector<std::string> launch_files_, launch_subdirs_;
             // An answer came: no snapshot until the next input (or /screen
             // show), so the answer stays the last thing in the chat.
             bool snapshots_held_ = false;
@@ -600,6 +602,8 @@ namespace yrun
             bool once_ = false;
             int once_exit_ = 0;
             bool once_done_ = false;
+            bool keep_asks_ = false;  // sending a notify that leaves open cards alone
+            bool lease_held_ = false; // the last register was refused: the name is running
 
             // The run's start message per session; re-sent in place when the
             // status it carries changes (what it waits on, and a card's origin).
@@ -612,13 +616,13 @@ namespace yrun
 
             std::map<std::uint64_t, PendingSend> sends_;
             std::map<std::string, DeliveryWatch> delivery_watch_; // by the send's message_id
-            std::vector<std::string> offline_expired_;    // asks whose cards must still close
-            std::uint64_t output_next_ms_ = 0;            // see kOutputSpacingMs
-            std::size_t offline_dropped_ = 0;  // Output sends dropped while offline
+            std::vector<std::string> offline_expired_;            // asks whose cards must still close
+            std::uint64_t output_next_ms_ = 0;                    // see kOutputSpacingMs
+            std::size_t offline_dropped_ = 0;                     // Output sends dropped while offline
             std::uint64_t op_counter_ = 0;
             std::set<std::string> run_wires_;        // mobile ids this run sent (reply context)...
             std::deque<std::string> run_wire_order_; // ...the newest kMaxRunWires of them
-            std::set<std::string> shown_;     // sessions that have received a message of this run
+            std::set<std::string> shown_;            // sessions that have received a message of this run
             std::uint64_t started_unix_ = 0;
             std::map<int, NotifyGroup> notify_groups_;
             int next_notify_group_ = 1;
@@ -707,6 +711,8 @@ namespace yrun
                     v.set("status", no_session ? "no_session" : "unavailable");
                     v.set("error", no_session ? "none of the sessions could be granted to agent '" + agent_ + "'"
                                               : "agent '" + agent_ + "' could not register with yagentd");
+                    if (lease_held_)
+                        v.set("reason", "name_in_use"); // `y-run mcp` tries another name
                     std::printf("%s\n", v.dump().c_str());
                     std::fflush(stdout);
                 }
@@ -845,11 +851,25 @@ namespace yrun
             }
             launch_dir_ = dir;
             const std::string sep(1, os::path_separator());
+            paths->emplace_back("", dir); // {launch-dir}: a file may be in a folder of it
             for (const auto &f : profile_.launch.files)
                 paths->emplace_back(f.key, dir + sep + f.name);
             for (const auto &f : profile_.launch.files)
             {
                 const std::string path = dir + sep + f.name;
+                if (const auto slash = f.name.find('/'); slash != std::string::npos)
+                {
+                    const std::string sub = dir + sep + f.name.substr(0, slash);
+                    if (std::find(launch_subdirs_.begin(), launch_subdirs_.end(), sub) == launch_subdirs_.end())
+                    {
+                        if (!agent::plugin::util::make_private_dir(sub))
+                        {
+                            *err = "cannot create " + sub + ": " + std::strerror(errno);
+                            return false;
+                        }
+                        launch_subdirs_.push_back(sub);
+                    }
+                }
                 const std::string text = launch_text(f.content, self, *paths);
                 int error = 0;
                 const os::NewFile made = os::write_new_file(path, text, /*private_file*/ true, &error);
@@ -869,6 +889,9 @@ namespace yrun
             for (const auto &f : launch_files_)
                 os::remove_file(f);
             launch_files_.clear();
+            for (const auto &d : launch_subdirs_)
+                os::remove_dir(d);
+            launch_subdirs_.clear();
             if (!launch_dir_.empty())
                 os::remove_dir(launch_dir_);
             launch_dir_.clear();
@@ -884,6 +907,7 @@ namespace yrun
             cfg.description = have_child_ ? "y-run: " + command_text_ + " (" + mode_name(opts_.mode) + ")"
                                           : std::string("y-run: asks and notices");
             auto out = stream_.connect(cfg, wake_[1]);
+            lease_held_ = !out.ok && out.lease_held;
             if (!out.ok)
             {
                 if (first)
@@ -1155,7 +1179,8 @@ namespace yrun
                 p.req.resend = true;
                 p.purpose = card ? SendPurpose::CardResend : SendPurpose::Resend;
                 p.ask_id = w.ask_id;
-                const char *what = card ? "card" : w.purpose == SendPurpose::CardUpdate ? "card update" : "answer";
+                const char *what = card ? "card" : w.purpose == SendPurpose::CardUpdate ? "card update"
+                                                                                        : "answer";
                 logf("%s %s not confirmed by %s in %llu s: sending it again", what, p.req.message_id.c_str(),
                      short_id(p.req.session_id).c_str(), static_cast<unsigned long long>(card_resend_ms() / 1000));
                 it = delivery_watch_.erase(it);
@@ -2134,11 +2159,9 @@ namespace yrun
             bool queued = true;
             if (secret)
             {
-                // As it is: no paste markers, and nothing that would look for
-                // its echo. A phone keyboard's curly quotes and dashes are
-                // what it made of the ones on the key (as for a prompt).
-                queued = child_.queue_input(
-                    {(profile_.ascii_punctuation ? ascii_punctuation(a.text) : a.text) + profile_.submit});
+                // Passwords are literal, including Unicode punctuation. Never
+                // apply prompt corrections, paste markers or echo tracking.
+                queued = child_.queue_input({a.text + profile_.submit});
                 if (queued)
                     output_->expect_reply();
                 a.text.clear();
@@ -2377,6 +2400,8 @@ namespace yrun
             const bool final_answer = purpose == SendPurpose::Answer || purpose == SendPurpose::Result;
             if (!final_answer && purpose != SendPurpose::Output && purpose != SendPurpose::Notify)
                 return;
+            if (keep_asks_)
+                return;
             for (Ask *a : asks_.pending())
             {
                 if (std::find(a->sessions.begin(), a->sessions.end(), session) == a->sessions.end())
@@ -2388,7 +2413,9 @@ namespace yrun
                 // The turn is over, its questions are not: a new card follows.
                 if (a->origin == "heuristic" && a->prompt_gen == prompt_gen_ && prompt_ &&
                     prompt_->kind == "questions")
+                {
                     carded_gen_ = 0;
+                }
                 a->state = AskState::Expired;
                 a->outcome_note = "a newer message replaced it";
                 logf("ask %s dismissed: a newer message", a->id.c_str());
@@ -2502,6 +2529,12 @@ namespace yrun
                 respond(r.client, v);
                 return;
             }
+            if (op == "step")
+            {
+                auto v = steps_.handle(r.body);
+                v.set("v", kAskProtocol);
+                return respond(r.client, v);
+            }
             if (op == "answer")
             {
                 // The program's own final answer to a turn (its hook, through
@@ -2565,8 +2598,10 @@ namespace yrun
                 notify_groups_[gid] = g;
                 const std::string body = (priority == "high" ? "\xE2\x9D\x97 " : "") + agent_ +
                                          ": " + neutralize(text);
+                keep_asks_ = r.body.get_bool("keep_asks");
                 for (const auto &s : granted_)
                     send(s, body, SendPurpose::Notify, push, {}, {}, {}, gid);
+                keep_asks_ = false;
                 audit("", "notify", "ok");
                 return;
             }
@@ -2600,6 +2635,8 @@ namespace yrun
                     opt.description = trim(o.get_string("description"));
                     if (opt.key.empty())
                         return reply_status("error", "every option needs a key");
+                    if (reserved_option_key(opt.key, a.allow_other))
+                        return reply_status("error", kReservedOptionKey);
                     a.options.push_back(opt);
                 }
             }
@@ -3792,6 +3829,18 @@ namespace yrun
                 if (auto body = json::Value::parse(opts_.once_request))
                     req.body = std::move(*body);
                 on_ask_request(req);
+                if (opts_.once_until_eof)
+                {
+                    // Detached: it ends with the process, blocked or not.
+                    std::thread([]
+                                {
+                                    char buf[256];
+                                    while (os::read_stdin(buf, sizeof(buf)) > 0)
+                                    {
+                                    }
+                                    os::post_event(g_signal_pipe[1], os::kEventStop); })
+                        .detach();
+                }
             }
 
             bool final_flushed = false;

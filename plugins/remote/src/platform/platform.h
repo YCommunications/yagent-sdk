@@ -224,6 +224,33 @@ namespace yrun::os
     // errno if it could not start).
     int run_in_place(const std::vector<std::string> &args);
 
+    // A program started with its standard input and output as pipes to this
+    // process (`y-run mcp` asking through a one-off agent). Standard error is
+    // this process's own. No other pipe of this process reaches it, so
+    // closing its input is always seen as end of file.
+    class PipedChild
+    {
+    public:
+        PipedChild();
+        ~PipedChild(); // closes both pipes and waits for the program to exit
+        PipedChild(const PipedChild &) = delete;
+        PipedChild &operator=(const PipedChild &) = delete;
+
+        // `args` as for run_in_place. False with errno set; on macOS/Linux a
+        // missing program shows as output that ends at once.
+        bool start(const std::vector<std::string> &args);
+        // All of `data` to its input. Not after close_input().
+        bool write(const std::string &data);
+        // End of file on its input. From any thread; again is fine.
+        void close_input();
+        // Everything it writes until it closes its output, at most `max` bytes.
+        std::string read_all(std::size_t max);
+
+    private:
+        struct State;
+        State *state_ = nullptr;
+    };
+
     // y-run's own helper processes, started as `y-run <internal name> ...`:
     // when argv names one, run it, set `exit_code` and return true. Windows
     // has one, the console-mode probe that PtyChild starts inside the pseudo

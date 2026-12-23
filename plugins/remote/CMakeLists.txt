@@ -66,7 +66,7 @@ message(STATUS "y-run: using plugin SDK at ${PLUGIN_SDK_DIR}")
 # y-run works with no files beside it and the copy you edit is the copy that
 # ships. Regenerated whenever a profile changes.
 # ---------------------------------------------------------------------------
-set(YRUN_PROFILES generic shell cmd powershell claude codex copilot aider goose crush opencode qwen pi)
+set(YRUN_PROFILES generic shell cmd powershell claude codex copilot agy aider goose crush opencode qwen pi)
 set(YRUN_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(YRUN_PROFILE_HEADER "${YRUN_GEN_DIR}/builtin_profiles.h")
 set(profile_entries "")
@@ -134,6 +134,7 @@ set(YRUN_SOURCES
     src/detect.cpp
     src/files.cpp
     src/json.cpp
+    src/mcp.cpp
     src/output.cpp
     src/parser.cpp
     src/profile.cpp

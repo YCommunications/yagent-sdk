@@ -21,7 +21,7 @@
 
 namespace yrun
 {
-    inline constexpr const char *kVersion = "1.0.10";
+    inline constexpr const char *kVersion = "1.0.11";
 
     // How the terminal hides what is typed. `Line`: it reads whole lines and
     // echoes nothing — a password prompt (sudo, ssh, getpass). `Keys`: it

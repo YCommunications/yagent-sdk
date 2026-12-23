@@ -26,10 +26,16 @@
 //    "fields":[{"key":"version","type":"string|integer|number|boolean|enum",
 //               "label":"...","required":true,"default":...,"choices":[...],
 //               "min":..,"max":..,"pattern":"..."}]}
-//   {"v":"ask/1","op":"notify","text":"...","priority":"high|normal|low"}
+//   {"v":"ask/1","op":"notify","text":"...","priority":"high|normal|low",
+//    "keep_asks":false}   — true: the open cards stay (a notify dismisses
+//                           them otherwise)
 //   {"v":"ask/1","op":"answer","text":"<markdown>","error":"..."}
 //                     — the program's own final answer (`y-run hook`), to
 //                       every phone; answered "accepted" at once
+//
+//   {"v":"ask/1","op":"step","conversation":"ID","step":12}
+//                     — Antigravity's hooks: the step its next model call
+//                       starts at; without "step", return it and forget it
 //
 // A request made through $YRUN_SOCKET also carries "run": $YRUN_RUN, the run
 // the program belongs to. A run that gave up its name leaves the path to a new
@@ -42,6 +48,7 @@
 
 #include "json.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -67,6 +74,16 @@ namespace yrun
     // A response's "status" → the exit code.
     int ask_exit_code(const std::string &status);
     int notify_exit_code(const std::string &status);
+
+    // "step" requests: the last number of each conversation, returned once.
+    class AskSteps
+    {
+    public:
+        json::Value handle(const json::Value &request); // → the response, without "v"
+
+    private:
+        std::map<std::string, long long> steps_;
+    };
 
     class AskServer
     {
@@ -113,11 +130,13 @@ namespace yrun
 
     // Client side, for `y-run ask` / `y-run notify`. Connects, sends one
     // request, waits for the response (≤ wait_ms). nullopt + *err on failure;
-    // *no_server is set when nothing listens on the socket at all.
+    // *no_server is set when nothing listens on the socket at all. When *cancel
+    // becomes true it hangs up, which withdraws the question.
     std::optional<json::Value> ask_call(const std::string &socket_path,
                                         const json::Value &request,
                                         int wait_ms,
                                         std::string *err,
-                                        bool *no_server = nullptr);
+                                        bool *no_server = nullptr,
+                                        const std::atomic<bool> *cancel = nullptr);
 
 } // namespace yrun

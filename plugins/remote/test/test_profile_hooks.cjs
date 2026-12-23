@@ -19,6 +19,7 @@ const vm = require("node:vm");
 const [binary, profiles, testBinary] = process.argv.slice(2);
 const maxAnswerBytes = 10 * 1024 * 1024;
 let messageCount = 0;
+let answers = () => 0; // how many the sink has received
 
 // OpenCode's plugin as y-run writes it, over a client whose session holds
 // what `messages()` returns then.
@@ -72,6 +73,67 @@ async function emit(name, text, error = "", aborted = false) {
     assert.equal(await closed, 0);
     return;
   }
+  if (name === "agy") {
+    const { PreInvocation, Stop } = profile.launch.files.hooks.json["y-remote"];
+    assert.equal(PreInvocation[0].command, '"{y-run}" hook --agy-step');
+    assert.equal(Stop[0].command, '"{y-run}" hook --agy --error error');
+    const id = `agy-${++messageCount}`;
+    const dir = path.join(path.dirname(process.env.YRUN_SOCKET), id, ".system_generated", "logs");
+    fs.mkdirSync(dir, { recursive: true });
+    const transcriptPath = path.join(dir, "transcript_full.jsonl");
+    let steps = 0;
+    const lines = (...records) => records.map((r) => JSON.stringify({ step_index: steps++, status: "DONE", ...r }) + "\n").join("");
+    const user = (content) => ({
+      source: "USER_EXPLICIT", type: "USER_INPUT", content: `<USER_REQUEST>\n${content}\n</USER_REQUEST>`,
+    });
+    const model = (content, ...tools) => ({
+      source: "MODEL", type: "PLANNER_RESPONSE", content, ...(tools.length ? { tool_calls: tools } : {}),
+    });
+    const hook = (args, event) => new Promise((resolve, reject) => {
+      const child = spawn(binary, ["hook", ...args], { stdio: ["pipe", "pipe", "ignore"] });
+      let out = "";
+      child.stdout.on("data", (d) => { out += d; });
+      child.once("error", reject);
+      child.once("close", (code) => {
+        assert.equal(code, 0);
+        assert.deepEqual(JSON.parse(out), {});
+        resolve();
+      });
+      child.stdin.end(JSON.stringify({
+        conversationId: id, rootConversationId: id, transcriptPath, lastUserInput: "continue", ...event,
+      }));
+    });
+    const call = (initialNumSteps, event) => hook(["--agy-step"], { invocationNum: 0, initialNumSteps, ...event });
+    const stop = (event) => hook(["--agy", "--error", "error"], { terminationReason: "NO_TOOL_CALL", error: "", ...event });
+    fs.writeFileSync(transcriptPath, lines(user("continue"), model("previous answer")));
+    if (aborted) {
+      await call(1);
+      return stop({ terminationReason: "USER_CANCELED" });
+    }
+    // The same prompt again, and the turn never reaches the transcript.
+    const before = answers();
+    await call(3);
+    await stop();
+    // Nothing said where the turn starts: that number was the last turn's, and
+    // a subagent's is not ours.
+    await call(1, { rootConversationId: "another" });
+    await stop({ rootConversationId: "another" });
+    await stop();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(answers(), before);
+    // The turn is written while the hook already waits for it. Of its two
+    // model calls only the second one's reply is the answer.
+    await call(3);
+    const turn = lines(user("continue"), model("Let me look.", { name: "read_file" }),
+      { source: "MODEL", type: "GENERIC", content: "file text" });
+    await call(5);
+    const done = stop();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    fs.appendFileSync(transcriptPath, turn);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    fs.appendFileSync(transcriptPath, lines(model(text), { source: "SYSTEM", type: "NOTE", content: "saved" }));
+    return done;
+  }
   if (name === "codex") {
     const config = profile.launch.args.find((s) => s.startsWith("notify="));
     const [exe, ...args] = JSON.parse(config.slice(7).replace("{y-run:json}", () => JSON.stringify(binary)));
@@ -114,10 +176,43 @@ async function emit(name, text, error = "", aborted = false) {
   }
 }
 
+// `y-run mcp` inside a run that has ended: neither a running agent of its
+// default name nor a one-off agent takes the request.
+async function mcpKeepsToItsRun(dir) {
+  const { YRUN_SOCKET, ...env } = process.env;
+  const child = spawn(binary, ["mcp"], {
+    stdio: ["pipe", "pipe", "inherit"],
+    env: {
+      ...env, YRUN_SOCKET: path.join(dir, "ended.sock"), YAGENT_BIN: path.join(dir, "no-yagent"),
+      XDG_RUNTIME_DIR: dir, TMPDIR: dir,
+    },
+  });
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  let out = "";
+  const answer = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", () => reject(new Error(`y-run mcp ended without an answer: ${out}`)));
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+      if (out.includes("\n"))
+        resolve(JSON.parse(out.slice(0, out.indexOf("\n"))));
+    });
+  });
+  child.stdin.write(JSON.stringify({
+    jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "notify_human", arguments: { text: "hi" } },
+  }) + "\n");
+  const reply = JSON.stringify(await answer);
+  child.stdin.end();
+  await closed;
+  assert.match(reply, /unavailable/);
+  assert.match(reply, /has ended/);
+}
+
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "y-run-hooks-"));
   const socket = path.join(dir, "hook.sock");
   const requests = [];
+  answers = () => requests.length;
   let pending;
   // The sink prints "ready", then each request it answered as one JSON line.
   const sink = spawn(testBinary, ["--ask-sink", socket], { stdio: ["pipe", "pipe", "inherit"] });
@@ -163,6 +258,8 @@ async function main() {
     for (const [name, text] of [
       ["codex", "**Review**\n\nTests passed ✓"],
       ["copilot", "Answer across several reads ✓\n".repeat(2400)],
+      ["agy", "Short reply"],
+      ["agy", "Answer across several reads ✓\n".repeat(9000)],
       ["pi", 'small "quoted" answer\nwith a backslash: \\'],
       ["opencode", "large-answer\n".repeat(100000)],
       ["pi", '"'.repeat(maxAnswerBytes)],
@@ -184,8 +281,10 @@ async function main() {
         clearTimeout(timer);
       }
     }
+    await mcpKeepsToItsRun(dir);
     const count = requests.length;
     await emit("copilot", "interrupted", "", true);
+    await emit("agy", "interrupted", "", true);
     await emit("pi", "interrupted", "", true);
     await emit("opencode", "interrupted", "", true);
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -257,7 +356,7 @@ async function main() {
       assert.equal(result.stdout, "");
     }
     assert.equal(requests.length, count2);
-    console.log("Copilot turns, Codex notify, Pi/OpenCode stdin hooks, OpenCode turns, 10 MiB boundary, and oversized-answer checks passed");
+    console.log("Copilot and Antigravity turns, Codex notify, Pi/OpenCode stdin hooks, OpenCode turns, 10 MiB boundary, and oversized-answer checks passed");
   } finally {
     sink.stdin.end();
     await sinkClosed;

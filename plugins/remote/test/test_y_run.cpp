@@ -20,6 +20,7 @@
 #include "detect.h"
 #include "files.h"
 #include "json.h"
+#include "mcp.h"
 #include "output.h"
 #include "parser.h"
 #include "profile.h"
@@ -40,6 +41,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <mutex>
+#include <optional>
 #include <regex>
 #include <string>
 #include <thread>
@@ -392,6 +395,15 @@ namespace
         CHECK(profile_for_command(V{"copilot", "--prompt=hello"}) == "generic");
         CHECK(profile_for_command(V{"copilot", "--acp"}) == "generic");
         CHECK(profile_for_command(V{"copilot", "--connect=abcd"}) == "generic");
+        CHECK(profile_for_command(V{"agy"}) == "agy");
+        CHECK(profile_for_command(V{"/opt/bin/agy", "--model", "login", "-c"}) == "agy");
+        CHECK(profile_for_command(V{"agy", "-i", "help", "--mode=plan"}) == "agy");
+        CHECK(profile_for_command(V{"agy", "-p", "summarize"}) == "generic");
+        CHECK(profile_for_command(V{"agy", "--print=hello"}) == "generic");
+        CHECK(profile_for_command(V{"agy", "--add-dir", "x", "acp"}) == "generic");
+        CHECK(profile_for_command(V{"agy", "--hub"}) == "generic");
+        CHECK(profile_for_command(V{"agy", "--server"}) == "generic");
+        CHECK(profile_for_command(V{"agy", "--no-server"}) == "agy");
         CHECK(profile_for_command(V{"/usr/local/bin/aider", "--no-pretty"}) == "aider");
         CHECK(profile_for_command(V{"my_agent.py"}) == "generic");
         CHECK(profile_for_command(V{"python3", "x.py"}) == "generic");
@@ -1144,9 +1156,9 @@ namespace
         CHECK(msgs.size() == 1);
         const std::string &m = msgs.empty() ? std::string() : msgs[0];
         CHECK(m.size() <= prof.limits.message_bytes);
-        CHECK(m.find("process-0\n") != std::string::npos);     // the start
-        CHECK(m.find("process-1999\n") != std::string::npos);  // the end
-        CHECK(m.find("process-1000\n") == std::string::npos);  // the middle is left out...
+        CHECK(m.find("process-0\n") != std::string::npos);                                       // the start
+        CHECK(m.find("process-1999\n") != std::string::npos);                                    // the end
+        CHECK(m.find("process-1000\n") == std::string::npos);                                    // the middle is left out...
         CHECK(m.find("lines (") != std::string::npos && m.find("omitted") != std::string::npos); // ...marked
         CHECK(m.find("omitted") > m.find("process-0\n") && m.find("omitted") < m.find("process-1999\n"));
         std::size_t rows = 0;
@@ -2357,13 +2369,15 @@ namespace
         auto file = detect_bytes(dialog(edits, "  Destination: /tmp/hello.txt"), rules);
         CHECK(file && file->labels.size() == 2 && !file->detail.empty() && file->detail.back() == "Destination: /tmp/hello.txt");
         auto host = detect_bytes(dialog("  Do you want to approve network access to \"example.com\"?",
-                                        "  Reason: network request blocked"), rules);
+                                        "  Reason: network request blocked"),
+                                 rules);
         CHECK(host && host->labels.size() == 2 && host->question.find("example.com") != std::string::npos);
         auto grant = detect_bytes(crlf({permissions, "", "  Permission rule: network", "",
                                         "› 1. Yes, grant these permissions for this turn (y)",
                                         "  2. Yes, grant for this turn with strict auto review (r)",
                                         "  3. Yes, grant these permissions for this session (a)",
-                                        "  4. No, continue without permissions (d)", "", footer}), rules);
+                                        "  4. No, continue without permissions (d)", "", footer}),
+                                  rules);
         CHECK(grant && grant->labels.size() == 4 &&
               answer_keys(*grant, 3, rules, false) == std::vector<std::string>{"4"});
         CHECK(!detect_bytes(bytes + "\r\n› Ask Codex to do anything", rules));
@@ -2420,7 +2434,8 @@ namespace
                                           "    2. Red                 Stands out more.",
                                           "    3. None of the above   Optionally, add details in notes (tab)", "",
                                           "  tab to add notes | enter to submit answer | ←/→ to navigate questions",
-                                          "  esc to interrupt"}), rules);
+                                          "  esc to interrupt"}),
+                                    rules);
         CHECK(p && p->labels == (std::vector<std::string>{"Blue (Recommended)", "Red", "None of the above"}));
         CHECK(p && p->descriptions.size() == 3 &&
               p->descriptions[0] == "Matches the rest of the site and keeps the contrast high." &&
@@ -2458,13 +2473,15 @@ namespace
         const auto plan = detect_bytes(crlf({"  Implement this plan?", "", "",
                                              "› 1. Yes, implement this plan  Switch to Default and start coding",
                                              "  2. No, stay in Plan mode     Continue planning with the model", "",
-                                             footer}), rules);
+                                             footer}),
+                                       rules);
         CHECK(plan && plan->question == "Implement this plan?" && plan->labels.size() == 2);
         // What Codex may run is reviewed on the computer.
         const auto hooks = detect_bytes(crlf({"  Hooks need review", "  1 hook is new or changed.", "",
                                               "› 1. Review hooks", "  2. Trust all and continue",
                                               "  3. Continue without trusting (hooks won't run)", "",
-                                              "  enter confirm · esc skip"}), rules);
+                                              "  enter confirm · esc skip"}),
+                                        rules);
         CHECK(hooks && hooks->kind == "menu" && hooks->labels.empty());
         // A picker with a search field takes text.
         CHECK(!detect_bytes(crlf({"  Resume a session", "", "  Search:", "› fix the tests", "  add a button", "", footer}), rules));
@@ -2588,7 +2605,8 @@ namespace
         const std::string header = crlf({edge, " Copilot needs information.", " Pick a color.", "", ""});
         const std::string footer = " ↑/↓ select · enter accept · ctrl+d decline · esc cancel";
         auto p = detect_bytes(header + crlf({" Which color?:", " ❯ Blue", "   Red", "   Other (type your answer)",
-                                             "", footer, edge}), rules);
+                                             "", footer, edge}),
+                              rules);
         CHECK(p && p->question == "Which color?" && p->cursor == 0 && p->text_option == 2 && p->text_opens_on_move);
         if (!p)
             return;
@@ -2596,14 +2614,17 @@ namespace
         CHECK(answer_keys(*p, 2, rules, false) == (std::vector<std::string>{"\x1b[B", "\x1b[B"}));
         const auto open = detect_bytes(header + crlf({" Which color?:", "   Blue", "   Red",
                                                       " ❯ Other (type your answer below)", "", footer,
-                                                      edge, edge, "❯ Type your answer...", edge}), rules);
+                                                      edge, edge, "❯ Type your answer...", edge}),
+                                       rules);
         CHECK(open && open->signature == p->signature && open->cursor == open->text_option);
         const auto text = detect_bytes(header + crlf({" Which color?", edge, " ❯", edge, "",
-                                                      " enter accept · ctrl+d decline · esc cancel", edge}), rules);
+                                                      " enter accept · ctrl+d decline · esc cancel", edge}),
+                                       rules);
         CHECK(text && text->kind == "text" && text->question == "Which color?");
         // Back on an answered question, its answer is marked in the cursor column.
         const auto back = detect_bytes(header + crlf({" Which color?:", " ❯ Blue", " ✓ Red",
-                                                      "   Other (type your answer)", "", footer, edge}), rules);
+                                                      "   Other (type your answer)", "", footer, edge}),
+                                       rules);
         CHECK(back && back->signature == p->signature && back->cursor == 0);
     }
 
@@ -2635,12 +2656,114 @@ namespace
         CHECK(answer_keys_multi(*p, {1}, rules) == (std::vector<std::string>{" ", "\x1b[B", " ", "\x1b[B", "\r"}));
         // Other opens its editor below the form; Up closes it.
         const auto open = detect_bytes(form("   ✓ Apple", " ❯ • Other (type your answer below)",
-                                            {edge, "❯ Type your answer...", edge}), rules);
+                                            {edge, "❯ Type your answer...", edge}),
+                                       rules);
         CHECK(open && open->signature == p->signature && open->cursor == 3 && open->text_option == 3);
         CHECK(open && answer_keys_multi(*open, {0}, rules) == (std::vector<std::string>{"\x1b[A", "\r"}));
         // An empty answer closes it and leaves the cursor there.
         const auto left = detect_bytes(form("   ✓ Apple", " ❯ • Other (type your answer)", {}), rules);
         CHECK(left && left->labels.empty());
+    }
+
+    // Antigravity CLI 1.6.2, from recorded sessions.
+    std::string agy_dialog(const std::string &title, const std::vector<std::string> &body, const std::string &hint)
+    {
+        std::vector<std::string> rows = {"● Ran (…) (ctrl+o to expand)", "", title, rep(kRule, 100), ""};
+        rows.insert(rows.end(), body.begin(), body.end());
+        rows.insert(rows.end(), {"", "  " + hint, "esc to cancel          Gemini Helium · high · ⚑ 1 needs you"});
+        return crlf(rows);
+    }
+
+    TEST(agy_approvals_show_the_whole_action_or_ask_for_local_review)
+    {
+        const auto rules = profile_rules("agy");
+        const std::string hint = "↑/↓ Navigate · tab Amend · ctrl+g edit/expand command";
+        const std::vector<std::string> options = {"", "Run this command?", "> 1. Yes, run command",
+                                                  "  2. Yes, and always allow for commands that",
+                                                  "start with 'sleep'", "  3. No, cancel"};
+        auto command = [&](std::vector<std::string> rows)
+        {
+            rows.insert(rows.begin(), "Requesting permission for:");
+            rows.insert(rows.end(), options.begin(), options.end());
+            return agy_dialog("Command", rows, hint);
+        };
+        const auto p = detect_bytes(command({"   sleep 1s"}), rules);
+        CHECK(p && p->question == "Run this command?" && p->cursor == 0 && p->text_option == -1);
+        if (!p)
+            return;
+        CHECK(p->labels == (std::vector<std::string>{"Yes, run command",
+                                                     "Yes, and always allow for commands that start with 'sleep'",
+                                                     "No, cancel"}));
+        CHECK(p->detail == std::vector<std::string>{"   sleep 1s"});
+        CHECK(answer_keys(*p, 2, rules, false) == std::vector<std::string>{"3"});
+        const auto changed = detect_bytes(command({"   sleep 5s"}), rules);
+        CHECK(changed && changed->signature != p->signature);
+
+        auto file = [&](const std::string &title, const std::string &path, const std::string &last)
+        {
+            return agy_dialog(title, {path, "   1  -  a", last, "", "  shift+tab to auto-approve file edits", "Accept this file edit?", "> 1. Yes, accept this change", "  2. No, reject this change"},
+                              "↑/↓ Navigate · f full diff · ctrl+r Review");
+        };
+        const auto edit = detect_bytes(file("Pending edit", "/tmp/a.py  +1 -1", "   1  +  b"), rules);
+        CHECK(edit && edit->question == "Accept this file edit?" && edit->labels.size() == 2);
+        CHECK(edit && edit->detail == (std::vector<std::string>{"/tmp/a.py  +1 -1", "   1  -  a", "   1  +  b"}));
+
+        // A shortened file says so right below its path.
+        const auto part = detect_bytes(file("Create file", "/tmp/a.py  +40", "  … 31 more lines (f for full diff)"), rules);
+        CHECK(part && part->labels.size() == 2 &&
+              part->detail == (std::vector<std::string>{
+                                  "/tmp/a.py  +40", "(shortened: 31 more lines are on the computer)", "   1  -  a"}));
+
+        // A shortened command, a path cut at the edge, or the title scrolled away.
+        const auto whole = command({"   sleep 1s"});
+        for (const auto &partial : {command({"   python3 <<'EOF'", "   ⋯ (44 lines hidden)"}),
+                                    file("Create file", "/tmp/a.p", "   1  +  b"),
+                                    whole.substr(whole.find("Requesting"))})
+        {
+            const auto review = detect_bytes(partial, rules);
+            CHECK(review && review->kind == "menu" && review->labels.empty());
+        }
+        // Answered: the input box is back.
+        CHECK(!detect_bytes(whole + crlf({"", rep(kRule, 100), ">", rep(kRule, 100), "? for shortcuts"}), rules));
+        // Folder trust has no numbers and no such status row.
+        CHECK(!detect_bytes(crlf({"Do you trust the contents of this project?", "", "> Yes, I trust this folder",
+                                  "  No, exit", "", "  ↑/↓ Navigate · enter Confirm"}),
+                            rules));
+    }
+
+    TEST(agy_questions_choices_and_write_in)
+    {
+        const auto rules = profile_rules("agy");
+        const auto size = [&](const std::vector<std::string> &rows, const std::string &hint)
+        {
+            std::vector<std::string> body = {"Question 2/2: Which size?", ""};
+            body.insert(body.end(), rows.begin(), rows.end());
+            return detect_bytes(agy_dialog("Question", body, hint), rules);
+        };
+        const std::string pick = "↑/↓ Navigate · ← Back · enter Submit All · esc Skip";
+        const auto p = size({"> 1. Small", "  2. Large", "  3. Write-in..."}, pick);
+        CHECK(p && p->question == "Which size?" && p->text_option == 2 && p->active_tab == 1 && !p->form.empty());
+        if (!p)
+            return;
+        CHECK(answer_keys(*p, 1, rules, false) == std::vector<std::string>{"2"});
+        CHECK(answer_keys(*p, 2, rules, false) == std::vector<std::string>{"3"});
+        // The open field takes a number as text: no option can be picked.
+        const auto open = size({"  1. Small", "  2. Large", "> 3. Write-in...", "", "  Your answer:", "", ""},
+                               "enter Submit All · esc Back");
+        CHECK(open && open->signature == p->signature && open->cursor == open->text_option);
+        CHECK(open && answer_keys(*open, 0, rules, false).empty());
+        // On that row with the field closed, typed text would pick options.
+        const auto closed = size({"  1. Small", "  2. Large", "> 3. Write-in..."}, pick);
+        CHECK(closed && closed->labels.empty());
+
+        const std::string toggle = "↑/↓ Navigate · space Toggle · enter Submit · esc Skip";
+        const auto multi = size({"  1. [x] Cheese", "> 2. [ ] Ham", "  3. [ ] Olives", "  4. Write-in..."}, toggle);
+        CHECK(multi && multi->multi && multi->checked == (std::vector<bool>{true, false, false}));
+        CHECK(multi && multi->labels == (std::vector<std::string>{"Cheese", "Ham", "Olives"}));
+        CHECK(multi && answer_keys_multi(*multi, {1, 2}, rules) == (std::vector<std::string>{"1", "2", "3", "\r"}));
+        const auto typing = size({"  1. [x] Cheese", "  2. [ ] Ham", "> 3. Write-in...", "", "  Your answer:"},
+                                 "enter Submit · esc Back");
+        CHECK(typing && typing->multi && answer_keys_multi(*typing, {0}, rules).empty());
     }
 
     TEST(detect_letter_options)
@@ -3075,6 +3198,22 @@ namespace
             auto d = json::Value::parse(std::string(R"({"schema":"y-run-profile/1","name":"x","version":"1","asks":)") + bad + "}");
             CHECK(d && !parse_profile(*d, "test", &err));
         }
+    }
+
+    TEST(secret_answers_preserve_spaces)
+    {
+        AskRegistry reg;
+        Ask a;
+        a.id = "yremote_PASS01";
+        a.run = "r-TEST00";
+        a.sessions = {"s1"};
+        a.expires_mono = 60000;
+        a.kind = "text";
+        a.secret = true;
+        reg.create(a);
+        CHECK(!reg.claim(a.id, "s1", a.run, {}, "", 1).ok);
+        const auto answer = reg.claim(a.id, "s1", a.run, {}, "   ", 1);
+        CHECK(answer.ok && answer.ask->text == "   ");
     }
 
     TEST(secret_answers_are_never_shown)
@@ -3690,7 +3829,7 @@ namespace
     TEST(parsers_are_named_and_unknown_names_fail)
     {
         const auto names = prompt_parser_names();
-        for (const char *need : {"line", "yes_no", "menu", "claude", "codex", "copilot", "buttons", "opencode", "crush"})
+        for (const char *need : {"line", "yes_no", "menu", "claude", "codex", "copilot", "agy", "buttons", "opencode", "crush"})
             CHECK(std::find(names.begin(), names.end(), need) != names.end());
         // A profile that does not name parsers still uses menu, then buttons,
         // then yes/no. Claude's permission dialog is that menu.
@@ -3926,7 +4065,7 @@ namespace
         // Codex: one line is pasted too, so its Enter is not taken for a line break.
         CHECK(frame_prompt("one line", "\r", true, true).text == "\x1b[200~one line\x1b[201~");
         CHECK(frame_prompt("one line", "\r", false, true).text == "one line");
-        CHECK(frame_prompt("a\nb", "\r", false).text == "a\nb");        // the program did not ask
+        CHECK(frame_prompt("a\nb", "\r", false).text == "a\nb"); // the program did not ask
     }
 
     // --------------------------------------------------------------- profiles
@@ -3941,7 +4080,8 @@ namespace
             // The full-screen agents interrupt on Esc (crush and opencode on a
             // second one); Ctrl-C there would start to quit.
             const bool twice = name == "crush" || name == "opencode";
-            const bool esc = twice || name == "claude" || name == "codex" || name == "qwen" || name == "pi";
+            const bool esc = twice || name == "claude" || name == "codex" || name == "agy" ||
+                             name == "qwen" || name == "pi";
             CHECK(p->interrupt == (twice ? std::vector<std::string>{"\x1b", "\x1b"}
                                          : std::vector<std::string>{esc ? "\x1b" : "\x03"}));
             CHECK(p->submit == "\r");
@@ -4342,6 +4482,17 @@ namespace
         }
     }
 
+    TEST(agy_profile_loads_a_temporary_hook)
+    {
+        std::string err;
+        const auto p = load_profile("agy", &err);
+        CHECK(p && p->launch.hook && p->launch.files.size() == 1 && p->launch.files[0].name == ".agents/hooks.json");
+        if (!p)
+            return;
+        const auto args = launch_args(p->launch, "/y-run", {{"", "/run/l"}, {"hooks", "/run/l/.agents/hooks.json"}});
+        CHECK(args.size() == 3 && args[1] == "--add-dir" && args[2] == "/run/l");
+    }
+
     TEST(copilot_profile_loads_a_temporary_plugin)
     {
         std::string err;
@@ -4461,6 +4612,8 @@ namespace
         // Checked when the profile is read.
         for (const char *launch : {R"({"program":"a","args":["{file:none}"]})",
                                    R"({"program":"a","files":{"k":{"name":"../x","text":""}}})",
+                                   R"({"program":"a","files":{"k":{"name":"/x","text":""}}})",
+                                   R"({"program":"a","files":{"k":{"name":"a/b/x","text":""}}})",
                                    R"({"program":"a","files":{"k":{"name":"x"}}})",
                                    R"({"program":"a","env":{"1BAD":"x"}})",
                                    R"({"program":"a","env":{"OK":1}})",
@@ -5223,6 +5376,7 @@ namespace
         std::fflush(stdout);
         auto accepted = yrun::json::Value::object();
         accepted.set("status", "accepted");
+        yrun::AskSteps steps;
         while (!g_sink_stdin_closed)
         {
             std::vector<ipc::PollFd> fds{{server.listen_fd(), ipc::kPollIn, 0}};
@@ -5247,6 +5401,11 @@ namespace
                 bool gone = false;
                 for (const auto &req : server.read_client(client, &gone))
                 {
+                    if (req.body.get_string("op") == "step") // kept, as by a wrapper; not an answer
+                    {
+                        server.reply(client, steps.handle(req.body));
+                        continue;
+                    }
                     const std::string line = req.body.dump() + "\n";
                     std::fwrite(line.data(), 1, line.size(), stdout);
                     std::fflush(stdout);
@@ -5257,6 +5416,264 @@ namespace
             }
         }
         return 0;
+    }
+
+    // ---------------------------------------------------------------------
+    // mcp
+    // ---------------------------------------------------------------------
+
+    // An McpServer whose phone is `answer`; collects what it writes.
+    struct McpRig
+    {
+        std::mutex mu;
+        std::vector<yrun::json::Value> out;
+        yrun::json::Value request;
+        std::atomic<int> asked{0};
+        yrun::McpServer server;
+
+        explicit McpRig(yrun::McpCall answer, int wait_seconds = 5)
+            : server([this, answer](const yrun::json::Value &r, yrun::CancelToken &c)
+                     {
+                         {
+                             std::lock_guard<std::mutex> lk(mu);
+                             request = r;
+                         }
+                         ++asked;
+                         return answer(r, c); },
+                     [this](const std::string &line)
+                     {
+                         std::lock_guard<std::mutex> lk(mu);
+                         out.push_back(yrun::json::Value::parse(line).value_or(yrun::json::Value()));
+                     },
+                     wait_seconds)
+        {
+        }
+
+        std::optional<yrun::json::Value> response(int id, int ms = 10000)
+        {
+            const auto until = yrun::mono_ms() + static_cast<std::uint64_t>(ms);
+            do
+            {
+                {
+                    std::lock_guard<std::mutex> lk(mu);
+                    for (const auto &v : out)
+                        if (v.get_int("id", -1) == id)
+                            return v;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            } while (yrun::mono_ms() < until);
+            return std::nullopt;
+        }
+
+        // Call a tool; its JSON result, with "_isError" added.
+        yrun::json::Value tool(int id, const std::string &name, const std::string &args)
+        {
+            server.handle_line("{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+                               ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + name + "\",\"arguments\":" + args + "}}");
+            const auto r = response(id);
+            const auto *res = r ? r->find("result") : nullptr;
+            const auto *content = res ? res->find("content") : nullptr;
+            if (!content || content->items().empty())
+                return yrun::json::Value::object();
+            auto v = yrun::json::Value::parse(content->items()[0].get_string("text")).value_or(yrun::json::Value::object());
+            v.set("_isError", res->get_bool("isError"));
+            return v;
+        }
+    };
+
+    yrun::McpCall mcp_says(const std::string &json)
+    {
+        return [json](const yrun::json::Value &, yrun::CancelToken &)
+        { return *yrun::json::Value::parse(json); };
+    }
+
+    TEST(mcp_handshakes_of_both_generations)
+    {
+        McpRig rig(mcp_says("{}"));
+        rig.server.handle_line(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}})");
+        rig.server.handle_line(R"({"jsonrpc":"2.0","method":"notifications/initialized"})");
+        rig.server.handle_line(R"({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})");
+        rig.server.handle_line(R"({"jsonrpc":"2.0","id":3,"method":"tools/list"})");
+        CHECK(rig.response(1)->find("result")->get_string("protocolVersion") == "2025-06-18");
+        CHECK(rig.response(2)->find("result")->get_string("protocolVersion") == "2025-11-25");
+        const auto list = rig.response(3);
+        CHECK(list->find("result")->find("tools")->items().size() == 2);
+        for (const auto &t : list->find("result")->find("tools")->items())
+        {
+            CHECK(!t.find("annotations")->get_bool("readOnlyHint", true)); // both message the phone
+            CHECK(!t.find("annotations")->get_bool("destructiveHint", true));
+        }
+        CHECK(!list->find("result")->contains("resultType"));
+
+        const std::string meta = R"("_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}})";
+        rig.server.handle_line(R"({"jsonrpc":"2.0","id":4,"method":"server/discover","params":{)" + meta + "}}");
+        const auto disc = rig.response(4);
+        CHECK(disc->find("result")->find("supportedVersions")->items()[0].as_string() == "2026-07-28");
+        CHECK(disc->find("result")->get_string("resultType") == "complete");
+        CHECK(disc->find("result")->find("_meta")->contains("io.modelcontextprotocol/serverInfo"));
+        rig.server.handle_line(R"({"jsonrpc":"2.0","id":5,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}})");
+        CHECK(rig.response(5)->find("error")->get_int("code") == -32022);
+        rig.server.handle_line(R"({"jsonrpc":"2.0","id":6,"method":"server/discover"})");
+        CHECK(rig.response(6)->find("error")->get_int("code") == -32602);
+        rig.server.handle_line(R"({"jsonrpc":"2.0","id":7,"method":"resources/list"})");
+        CHECK(rig.response(7)->find("error")->get_int("code") == -32601);
+        rig.server.handle_line("not json");
+        std::lock_guard<std::mutex> lk(rig.mu);
+        CHECK(rig.out.back().find("error")->get_int("code") == -32700);
+    }
+
+    TEST(mcp_only_an_explicit_approve_is_approved)
+    {
+        const std::pair<const char *, bool> cases[] = {
+            {R"({"status":"answered","selected":["approve"]})", true},
+            {R"({"status":"answered","selected":["deny"]})", false},
+            {R"({"status":"answered","selected":[]})", false},
+            {R"({"status":"timeout","selected":["approve"]})", false},
+            {R"({"status":"cancelled","selected":[]})", false},
+            {R"({"status":"unavailable","error":"no daemon"})", false},
+            {R"({})", false},
+        };
+        for (const auto &[json, approved] : cases)
+        {
+            McpRig rig(mcp_says(json));
+            const auto r = rig.tool(1, "ask_human", R"({"question":"Deploy?"})");
+            CHECK(r.contains("approved"));
+            CHECK(r.get_bool("approved") == approved);
+            CHECK(rig.request.get_string("kind") == "approval");
+        }
+        McpRig down(mcp_says(R"({"status":"unavailable","error":"no daemon"})"));
+        CHECK(down.tool(1, "ask_human", R"({"question":"Deploy?"})").get_bool("_isError"));
+    }
+
+    TEST(mcp_builds_the_request_and_refuses_bad_arguments)
+    {
+        McpRig rig(mcp_says(R"({"status":"answered","selected":["pg"],"fields":{"n":3}})"));
+        const auto r = rig.tool(1, "ask_human", R"({"question":"Database?","options":[{"key":"pg","label":"Postgres"}],"allow_other":true,"fields":[{"key":"n","type":"integer"}],"timeout_seconds":60})");
+        CHECK(r.get_string("status") == "answered");
+        CHECK(!r.contains("approved"));
+        CHECK(r.find("fields")->get_int("n") == 3);
+        CHECK(rig.request.get_string("kind") == "choice");
+        CHECK(rig.request.get_bool("other"));
+        CHECK(rig.request.get_int("timeout") == 60);
+        const char *bad[] = {
+            R"({})",
+            R"({"question":5})",
+            R"({"question":"?","kind":"choice"})",
+            R"({"question":"?","kind":"form"})",
+            R"({"question":"?","kind":"approval","options":[{"key":"approve","label":"No"}]})",
+            R"({"question":"?","options":["a","b"]})",
+            R"({"question":"?","options":[{"key":"a","label":"A"},{"key":"a","label":"B"}]})",
+            R"({"question":"?","options":[{"key":"other","label":"Something else"}]})",
+            R"({"question":"?","allow_other":true,"options":[{"key":"Other","label":"Something else"}]})",
+            R"({"question":"?","timeout_seconds":1})",
+            R"({"question":"?","timeout":60})",
+            R"({"question":"?","request_id":"X"})",
+            R"({"request_id":"NOSUCH"})",
+        };
+        int id = 10;
+        for (const char *args : bad)
+            CHECK(rig.tool(id++, "ask_human", args).get_bool("_isError"));
+        CHECK(rig.asked == 1);
+        McpRig note(mcp_says(R"({"status":"delivered"})"));
+        CHECK(!note.tool(1, "notify_human", R"({"text":"Done"})").get_bool("_isError"));
+        CHECK(note.request.get_string("op") == "notify");
+        CHECK(note.tool(2, "notify_human", R"({"text":" "})").get_bool("_isError"));
+    }
+
+    TEST(mcp_a_long_question_is_pending_then_answered)
+    {
+        std::atomic<bool> go{false};
+        McpRig rig([&](const yrun::json::Value &, yrun::CancelToken &)
+                   {
+                       while (!go)
+                           std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                       return *yrun::json::Value::parse(R"({"status":"answered","selected":["approve"]})"); },
+                   1);
+        const auto first = rig.tool(1, "ask_human", R"({"question":"Deploy?"})");
+        CHECK(first.get_string("status") == "pending");
+        CHECK(!first.get_bool("approved", true));
+        CHECK(!first.get_bool("_isError"));
+        go = true;
+        const auto second = rig.tool(2, "ask_human", "{\"request_id\":\"" + first.get_string("request_id") + "\"}");
+        CHECK(second.get_bool("approved"));
+        CHECK(rig.asked == 1); // the question went out once
+        // Its approval is not an answer to anything else asked with its id.
+        int id = 3;
+        for (const char *extra : {R"("kind":"approval")", R"("options":[{"key":"a","label":"A"}])",
+                                  R"("fields":[{"key":"n"}])", R"("question":"Delete?")", R"("priority":"low")"})
+        {
+            const auto r = rig.tool(id++, "ask_human",
+                                    "{\"request_id\":\"" + first.get_string("request_id") + "\"," + extra + "}");
+            CHECK(r.get_bool("_isError"));
+            CHECK(!r.get_bool("approved"));
+        }
+    }
+
+    TEST(mcp_a_resumed_call_cancelled_at_once_withdraws_its_question)
+    {
+        // The cancellation often comes before the call's thread has found the
+        // question; every one must be withdrawn all the same.
+        constexpr int kQuestions = static_cast<int>(yrun::McpServer::kMaxOpen);
+        std::atomic<int> withdrawn{0};
+        McpRig rig([&](const yrun::json::Value &, yrun::CancelToken &c)
+                   {
+                       while (!c.cancelled())
+                           std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                       ++withdrawn;
+                       return *yrun::json::Value::parse(R"({"status":"cancelled"})"); },
+                   1);
+        const auto call = [](int id, const std::string &args)
+        { return "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) +
+                 ",\"method\":\"tools/call\",\"params\":{\"name\":\"ask_human\",\"arguments\":" + args + "}}"; };
+        for (int i = 1; i <= kQuestions; ++i)
+            rig.server.handle_line(call(i, R"({"question":"?"})"));
+        for (int i = 1; i <= kQuestions; ++i)
+        {
+            const auto r = rig.response(i);
+            const auto pending = yrun::json::Value::parse(
+                r->find("result")->find("content")->items()[0].get_string("text"));
+            rig.server.handle_line(call(100 + i, "{\"request_id\":\"" + pending->get_string("request_id") + "\"}"));
+            rig.server.handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":" +
+                                   std::to_string(100 + i) + "}}");
+        }
+        for (int i = 0; i < 400 && withdrawn < kQuestions; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(withdrawn == kQuestions);
+    }
+
+    TEST(mcp_a_cancelled_call_withdraws_the_question_silently)
+    {
+        std::atomic<bool> withdrawn{false};
+        McpRig rig([&](const yrun::json::Value &, yrun::CancelToken &c)
+                   {
+                       while (!c.cancelled())
+                           std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                       withdrawn = true;
+                       return *yrun::json::Value::parse(R"({"status":"cancelled"})"); },
+                   30);
+        rig.server.handle_line(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask_human","arguments":{"question":"?"}}})");
+        while (rig.asked == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        rig.server.handle_line(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}})");
+        CHECK(rig.server.shutdown(5000));
+        CHECK(withdrawn);
+        CHECK(rig.out.empty());
+    }
+
+    TEST(piped_child_sees_the_end_of_its_input)
+    {
+#ifndef _WIN32
+        // Two at once: neither holds the other's input open.
+        yrun::os::PipedChild a, b;
+        CHECK(a.start({"cat"}));
+        CHECK(b.start({"/bin/cat"}));
+        CHECK(a.write("one\n"));
+        a.close_input();
+        CHECK(a.read_all(1000) == "one\n");
+        CHECK(!a.write("more"));
+        b.close_input();
+        CHECK(b.read_all(1000).empty());
+#endif
     }
 } // namespace
 

@@ -146,6 +146,7 @@ Operating-system helpers use UTF-8 paths.
 | `install_reload_handler`, `take_reload_request` | SIGHUP, or the Windows service control "parameters changed". |
 | `run_service` | Runs the program as a Windows service (returns `body()` directly elsewhere). |
 | `redirect_output_to_logs` | Appends stderr/stdout to `<dir>/<name>.err.log` / `.out.log`; what a Windows service needs. |
+| `stamp_log_lines` | Starts every `std::cerr` line with date, host and `program[pid]`, as syslog files do, and writes it whole. |
 | `utf8_to_wide`, `wide_to_utf8` | Windows only. |
 | `command_line` | Windows only: the `CreateProcess` command line for an argv, quoted as the C runtime splits it back. |
 

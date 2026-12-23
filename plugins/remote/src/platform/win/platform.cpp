@@ -34,13 +34,16 @@
 #include <afunix.h>
 #include <winternl.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <cwctype>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 namespace yrun::os
 {
@@ -877,6 +880,143 @@ namespace yrun::os
         ::CloseHandle(pi.hThread);
         ::CloseHandle(pi.hProcess);
         return static_cast<int>(code);
+    }
+
+    struct PipedChild::State
+    {
+        std::mutex mu; // in
+        HANDLE in = nullptr;
+        HANDLE out = nullptr;
+        HANDLE process = nullptr;
+    };
+
+    PipedChild::PipedChild() : state_(new State) {}
+
+    PipedChild::~PipedChild()
+    {
+        close_input();
+        if (state_->out)
+            ::CloseHandle(state_->out);
+        if (state_->process)
+        {
+            ::WaitForSingleObject(state_->process, INFINITE);
+            ::CloseHandle(state_->process);
+        }
+        delete state_;
+    }
+
+    bool PipedChild::start(const std::vector<std::string> &args)
+    {
+        const std::string program = args.empty() ? std::string{} : win::find_program(args[0]);
+        if (program.empty())
+        {
+            errno = args.empty() ? EINVAL : ENOENT;
+            return false;
+        }
+        std::wstring cmdline = util::command_line(args);
+
+        // The program's ends are inheritable, and the attribute list names
+        // them: nothing else of this process goes along.
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE in_r = nullptr, in_w = nullptr, out_r = nullptr, out_w = nullptr;
+        auto close_all = [&]
+        {
+            for (const HANDLE h : {in_r, in_w, out_r, out_w})
+                if (h)
+                    ::CloseHandle(h);
+        };
+        if (!::CreatePipe(&in_r, &in_w, &sa, 0) || !::CreatePipe(&out_r, &out_w, &sa, 0) ||
+            !::SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0) ||
+            !::SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0))
+        {
+            const DWORD error = ::GetLastError();
+            close_all();
+            errno = win::errno_from_win32(error);
+            return false;
+        }
+        HANDLE err = nullptr;
+        if (const HANDLE h = ::GetStdHandle(STD_ERROR_HANDLE); h && h != INVALID_HANDLE_VALUE)
+            ::DuplicateHandle(::GetCurrentProcess(), h, ::GetCurrentProcess(), &err, 0, TRUE, DUPLICATE_SAME_ACCESS);
+        std::vector<HANDLE> inherit = {in_r, out_w};
+        if (err)
+            inherit.push_back(err);
+
+        SIZE_T bytes = 0;
+        ::InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+        std::vector<char> storage(bytes);
+        auto *attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        PROCESS_INFORMATION pi{};
+        BOOL ok = ::InitializeProcThreadAttributeList(attrs, 1, 0, &bytes);
+        DWORD error = ok ? 0 : ::GetLastError();
+        if (ok)
+        {
+            STARTUPINFOEXW si{};
+            si.StartupInfo.cb = sizeof(si);
+            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            si.StartupInfo.hStdInput = in_r;
+            si.StartupInfo.hStdOutput = out_w;
+            si.StartupInfo.hStdError = err;
+            si.lpAttributeList = attrs;
+            ok = ::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit.data(),
+                                             inherit.size() * sizeof(HANDLE), nullptr, nullptr) &&
+                 ::CreateProcessW(util::utf8_to_wide(program).c_str(), cmdline.data(), nullptr, nullptr, TRUE,
+                                  EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr, &si.StartupInfo,
+                                  &pi);
+            error = ok ? 0 : ::GetLastError();
+            ::DeleteProcThreadAttributeList(attrs);
+        }
+        if (err)
+            ::CloseHandle(err);
+        if (!ok)
+        {
+            close_all();
+            errno = win::errno_from_win32(error);
+            return false;
+        }
+        ::CloseHandle(in_r);
+        ::CloseHandle(out_w);
+        ::CloseHandle(pi.hThread);
+        state_->process = pi.hProcess;
+        state_->in = in_w;
+        state_->out = out_r;
+        return true;
+    }
+
+    bool PipedChild::write(const std::string &data)
+    {
+        std::lock_guard<std::mutex> lk(state_->mu);
+        std::size_t done = 0;
+        while (done < data.size())
+        {
+            DWORD n = 0;
+            if (!state_->in || !::WriteFile(state_->in, data.data() + done, static_cast<DWORD>(data.size() - done), &n, nullptr))
+                return false;
+            done += n;
+        }
+        return true;
+    }
+
+    void PipedChild::close_input()
+    {
+        std::lock_guard<std::mutex> lk(state_->mu);
+        if (state_->in)
+            ::CloseHandle(state_->in);
+        state_->in = nullptr;
+    }
+
+    std::string PipedChild::read_all(std::size_t max)
+    {
+        std::string all;
+        char buf[4096];
+        while (state_->out && all.size() < max)
+        {
+            DWORD n = 0;
+            const DWORD want = static_cast<DWORD>(std::min(sizeof(buf), max - all.size()));
+            if (!::ReadFile(state_->out, buf, want, &n, nullptr) || n == 0)
+                break;
+            all.append(buf, n);
+        }
+        return all;
     }
 
     namespace

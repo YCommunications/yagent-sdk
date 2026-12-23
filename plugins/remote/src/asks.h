@@ -26,6 +26,7 @@
 // arbiter before the answer is accepted. Deny never needs fields.
 #pragma once
 
+#include "common.h"
 #include "json.h"
 
 #include <cstdint>
@@ -47,6 +48,15 @@ namespace yrun
     // here and on the phone. 1–64 bytes, no control characters.
     inline constexpr std::size_t kMaxSubjectBytes = 64;
     bool valid_subject(const std::string &subject);
+
+    // "other" as an answer's key means the free text of allow_other, here and in
+    // the apps, so no option may have it (in any case, when both are offered).
+    inline bool reserved_option_key(const std::string &key, bool allow_other)
+    {
+        return key == "other" || (allow_other && lower(key) == "other");
+    }
+    constexpr const char *kReservedOptionKey =
+        "the option key \"other\" is reserved for a free-text answer; give the option another key";
 
     struct AskOption
     {

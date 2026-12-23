@@ -29,6 +29,7 @@
 //   codex   — Codex CLI approvals, numbered questions, list popups and the
 //             questions it prints without waiting for an answer;
 //   copilot — GitHub Copilot CLI approvals and question forms;
+//   agy — Google Antigravity CLI approvals and questions;
 //   buttons — one of the profile's button sets side by side on a row;
 //   opencode— OpenCode's question dialog, then its permission buttons;
 //   crush   — Crush's tabbed question form, then its button dialogs;
@@ -109,6 +110,9 @@ namespace yrun
         // the profile's checkbox toggle (Copilot's Space).
         std::string toggle_keys;
         std::vector<std::string> submit_keys;
+        // The text option's field is open and a number would be typed into
+        // it: only text can answer now (Antigravity).
+        bool text_only = false;
         // Menu: the number only moves the selection, Enter picks (Qwen's
         // Submit tab) — as beside a `panel`.
         bool number_moves = false;

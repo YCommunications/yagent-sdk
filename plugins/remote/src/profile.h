@@ -181,7 +181,7 @@ namespace yrun
     struct LaunchFile
     {
         std::string key;  // what "{file:KEY}" names
-        std::string name; // file name in the run's directory
+        std::string name; // file name in the run's directory, or "DIR/FILE"
         LaunchArg content;
     };
     struct LaunchRule
@@ -205,7 +205,8 @@ namespace yrun
     std::optional<std::size_t> launch_program_index(const LaunchRule &rule,
                                                     const std::vector<std::string> &argv);
     // One launch value (an argument, a variable, a file's content) with the
-    // same substitutions.
+    // same substitutions. `files`: KEY → path. A first entry with an empty key
+    // is the directory itself, else it is taken from the first path.
     std::string launch_text(const LaunchArg &arg, const std::string &self,
                             const std::vector<std::pair<std::string, std::string>> &files);
 

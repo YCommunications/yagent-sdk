@@ -305,6 +305,18 @@ namespace agent::plugin::util
     bool redirect_output_to_logs(const std::string &dir, const std::string &name,
                                  std::string *error = nullptr);
 
+    // From here on, start every line this process writes to std::cerr the way
+    // syslog files do, with the date, the host and the program:
+    //
+    //   2026-12-21T10:22:33.123-05:00 myhost yagentd[4321]: [yagentd] version …
+    //
+    // Lines are also written whole, so two threads logging at once do not mix.
+    // Does nothing when standard error is the systemd journal, which records
+    // the same itself. Call it once, before other threads start, when the
+    // program begins its real work (not for --help or usage errors). Text a
+    // child process writes to the inherited stream is not touched.
+    void stamp_log_lines(const std::string &program);
+
 #ifdef _WIN32
     // ---------------------------------------------------------------------------
     // Windows only: UTF-8 <-> UTF-16, for calling the wide Win32 API with the

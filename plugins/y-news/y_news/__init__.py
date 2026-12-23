@@ -24,4 +24,4 @@ This is **not** a `yagentd` plugin: it never registers on the plugin socket or
 holds a Y session; all user messaging is done by the Analyst.
 """
 
-__version__ = "1.0.10"
+__version__ = "1.0.11"

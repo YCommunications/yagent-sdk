@@ -16,16 +16,27 @@ All three are optional.
 
 ## Releases
 
-**To use the SDK, download a release archive which includes installers,
-service and plugin binaries, and the SDK Console. This repository 
- holds the same source code for editing and building yagent plugins.**
+**To use the SDK, download a [release archive](https://github.com/YCommunications/yagent-sdk/releases/tag/v1.0.11)
+which includes installers, service and plugin binaries, and the SDK Console. This repository
+holds the same source code for editing and building yagent plugins.**
 
 The latest release of the Y-Agent SDK can be found on the Releases page on GitHub.
 
-- Current Version: v1.0.10
-- Date: 2026-12-21
-- Release: [v1.0.10](https://github.com/YCommunications/yagent-sdk/releases/tag/v1.0.10)
-- Release Notes: No change log because this is the first public release.
+- Current Version: v1.0.11
+- Date: 2026-12-23
+- Release: [v1.0.11](https://github.com/YCommunications/yagent-sdk/releases/tag/v1.0.11)
+
+#### Changelog
+
+- **v1.0.11** (2026-12-23)
+  - Proxy support added (`install.py --proxy <PROXY_URL>,<PROXY_URL2>`).
+  - Added Google Antigravity (`agy`) coding agent profile.
+  - Send a notification or ask for a reply from any MCP agent without wrapping the app.
+  - Minor bug fixes and improvements.
+
+- **v1.0.10** (2026-12-21)
+  - Initial public release.
+
 
 ## Requirements
 
@@ -48,16 +59,18 @@ The latest release of the Y-Agent SDK can be found on the Releases page on GitHu
 
 ## Get started
 
-### 1. Get a credential
+### 1. Get a credential, download the SDK and app
 
-Request a [free 90-day SDK credential](https://y-communications.com/access.html)
-and verify your email. Keep the credential we email you private.
-For phone access, install [Y Communicator](https://y-communications.com/download.html).
+- Request a [free 90-day SDK credential](https://y-communications.com/access.html)
+  and verify your email. Keep the credential we email you private.
+- Download the SDK release archive for your platform from the
+  [Releases page](https://github.com/YCommunications/yagent-sdk/releases/tag/v1.0.11).
+- For phone access, install [Y Communicator](https://y-communications.com/download.html).
 
 ### 2. Install and pair
 
-[Download the SDK](https://y-communications.com/sdk.html#download) for your
-system and check the archive against its `.sha256` file
+[Download the SDK](https://github.com/YCommunications/yagent-sdk/releases/tag/v1.0.11)
+for your system and check the archive against its `.sha256` file
 before extracting it: `shasum -a 256 -c ARCHIVE.sha256` on macOS,
 `sha256sum -c ARCHIVE.sha256` on Linux, `Get-FileHash ARCHIVE` on Windows.
 Then run the installer from the extracted directory:
@@ -109,34 +122,6 @@ send `/bind shell` to route plain text to the shell. `/help` lists commands.
 `shell` is the name the Console gives the shell. If you started it with
 another `--name`, use that instead, for example `/zsh ls`.
 
-## What's in the package
-
-| Path | Contents |
-|---|---|
-| `install.py` | Installer for the agent service, the CLI, Y Remote and the Console, with the optional LLM bridge and y-news. |
-| `install-vault.py` | Installer for the [Data Vault](#the-vault) example. |
-| `add-session.py` | Connects a new or existing phone session to the LLM bridge and configures alerts. |
-| `bin/` | Binary-only `yagentd` and `yagent`, plus prebuilt `y-run`, `y-llm-bridge`, `y-agent-receptacle` and `y-template` with source in `plugins/` (`.exe` on Windows). |
-| `console/` | The Console and its [guide](console/README.md). |
-| `plugins/` | Y Remote source and profiles, plus editable sample plugins, MCP services and handlers. |
-| `sdk/cpp/`, `docs/` | The C++ plugin SDK, the [plugin guide](docs/PLUGIN_SDK.md) and the [plugin protocol](docs/PLUGIN_PROTOCOL.md). |
-
-## Installer options
-
-`install.py --help` lists every option. The common ones:
-
-| Option | Effect |
-|---|---|
-| `--credentials VALUE` | Credential or file path. With `--non-interactive`, use `-` to read from standard input. |
-| `--core-only` | Installs the core and the Console without asking about the bridge or y-news. |
-| `--with bridge --with news` | Installs both without asking. `--llm-url URL --llm-model NAME` set the model endpoint. |
-| `--skip-pairing` | Install without pairing a phone, for example on an agent-only host. |
-| `--pair-in-terminal` | Show the invite QR code in the terminal instead of the Console. This is the default on headless Linux or with `--no-console`. |
-| `--ascii` | Draws the terminal's QR code in plain characters, for basic terminals. |
-| `--no-console` | Leaves out the Console. |
-| `--no-shell-setup` | Leaves your shell's startup file alone; see [Where things go](#where-things-go). |
-| `--uninstall` | Removes the SDK's services, Console, configuration and data, including paired sessions and the Vault. |
-
 **Upgrading.** Run the new installer with the modules you use. It keeps
 all current sessions, configurations, and archive. If you add the
 LLM bridge, bind it to an existing session under **Sessions** or run
@@ -149,20 +134,6 @@ If you use the Vault, renew its credential too: run `install-vault.py` and
 paste the new one when asked, or pass it with `--credentials`. Pressing Enter
 keeps the old one.
 
-### Where things go
-
-| | macOS | Linux | Windows |
-|---|---|---|---|
-| Services | LaunchAgents, at sign-in | systemd units, at boot, as you by default | Windows services, at boot; y-news and the Vault's router as scheduled tasks, as you |
-| Programs | `~/.local/bin` | `/usr/local/bin` | `%ProgramFiles%\Y-agent\bin` |
-| Daemon logs | `~/Library/Logs/com.ycomm.yagentd/` | `/var/log/yagentd/` | `%ProgramData%\Y-agent\yagentd\logs\` |
-| y-news | `~/Library/Application Support/com.ycomm.y-news/` | `/opt/y-news/`, `/etc/y-news/` | `%ProgramFiles%\Y-agent\y-news\`, `%ProgramData%\Y-agent\y-news\` |
-| Vault handlers | `~/Library/Application Support/com.ycomm.y-agent-receptacle/handlers/` | `/opt/y-agent-receptacle/handlers/` | `%ProgramFiles%\Y-agent\handlers\` |
-
-The installer adds `~/.local/bin` to `PATH` on macOS or sets
-`YAGENT_SOCKET=/run/yagentd/yagentd.sock` on Linux. With `--no-shell-setup`,
-configure your shell yourself. On Windows, use a new, non-administrator prompt.
-
 ### Pairing another phone or host
 
 Create an invite under **Sessions → New Session** or run
@@ -171,7 +142,7 @@ private link to another host and use **Join a link** or
 `yagent session join --link-file PATH` there. To bind the bridge at pairing,
 leave it selected in the Console or add `--bind y-llm-bridge` to `session new`.
 
-## Full SDK installation
+### Full SDK installation
 
 To try all three samples, supply your own OpenAI-compatible model endpoint
 when prompted:
@@ -217,12 +188,75 @@ flowchart TB
     bridge <--> model["Your OpenAI-compatible<br/>model endpoint"]
 ```
 
+### Networks that need a proxy
+
+If a firewall blocks direct outgoing connections, install with your proxy:
+
+```bash
+./install.py --proxy http://proxy.example.com:3128
+```
+
+`http://user:password@host:port` and `socks5h://host:port` work too; write
+special characters in the password as `%XX`. A re-run keeps the setting and
+`--proxy none` removes it. `install-vault.py` takes the same option.
+
+For a primary and backup proxies, separate them with commas, without spaces:
+
+```bash
+./install.py --proxy http://proxy1.example.com:3128,http://proxy2.example.com:3128
+```
+
+The agent service checks them every 20 seconds, uses the next one that works
+when the primary fails, and returns to the primary once it is stable again.
+
+The proxy must allow `CONNECT` to Y nodes and the push relay on the ports
+described under [Requirements](#requirements). It must not decrypt TLS for
+node connections: the agent accepts only the nodes' own certificates. The
+daemon log names the proxy in use. The setting covers the
+agent service, not the LLM bridge or y-news. Phones use the proxy set for
+their own Wi-Fi network or VPN.
+
 ## Y-Agent Console
 
-Run `y-console` (Windows: **Start → Y-Agent Console**) to reopen the local
-Console. Its one-time sign-in link expires in 2 minutes. Check service logs,
+Run the local Console with the command (`python ./console/y-console.py`).
+Its one-time sign-in link expires in 2 minutes. Check service logs,
 manage bindings and alerts, or switch between daemons using the daemon selector.
-See the [Console guide](console/README.md) for SSH access and troubleshooting.
+
+## Building plugin examples
+
+To build every plugin in this `plugins/` directory that has its own build.sh or
+CMakeLists.txt use `build.sh` script (`build.bat` on Windows).
+
+#### Usage
+
+```bash
+./build.sh                          # build every discoverable plugin
+./build.sh --clean                  # wipe each plugin's build dir first
+./build.sh --debug                  # CMAKE_BUILD_TYPE=Debug
+./build.sh --release                # CMAKE_BUILD_TYPE=Release (default)
+./build.sh --keep-going             # don't stop on the first failure
+./build.sh --only agent_receptacle  # build only this plugin (repeatable)
+./build.sh --skip llm_bridge        # skip this plugin (repeatable)
+./build.sh --skip-tests             # don't compile or run plugin tests
+
+Options:
+    --clean           Remove each plugin build directory before configuring.
+    --debug           Build with CMAKE_BUILD_TYPE=Debug.
+    --release         Build with CMAKE_BUILD_TYPE=Release (default).
+    --keep-going      Do not stop after the first plugin failure; report all
+                      failures and exit non-zero at the end if any failed.
+    --only NAME       Only build plugin NAME. Repeatable.
+    --skip NAME       Skip plugin NAME. Repeatable.
+    --skip-tests      Do not compile or run plugin tests.
+    --list            Print the discovered plugin list (with their build
+                      strategy) and exit without building.
+    -h, --help        Show this help.
+
+Examples:
+    ./build.sh --clean
+    ./build.sh --debug --only template
+    ./build.sh --keep-going --skip llm_bridge
+```
 
 ## Y Remote
 

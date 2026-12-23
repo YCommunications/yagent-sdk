@@ -192,6 +192,7 @@ int run_bridge(std::string config_path, std::string prompts_path,
                const std::string &vault_tools_path,
                const std::string &plugin_token_override)
 {
+    agent::plugin::util::stamp_log_lines("y-llm-bridge");
     if (config_path.empty())
     {
         if (const char *env = std::getenv("Y_LLM_BRIDGE_CONFIG"); env && *env)

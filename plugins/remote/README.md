@@ -26,6 +26,9 @@ yagent run --name codex --sessions ID -- codex
 # GitHub Copilot CLI, from the project's directory
 yagent run --name copilot --sessions ID -- copilot
 
+# Google Antigravity CLI, from the project's directory
+yagent run --name agy --sessions ID -- agy
+
 # a program you watch and approve, but can't type into
 yagent run --name builder --sessions ID --mode approve -- python3 my_agent.py
 ```
@@ -47,7 +50,7 @@ Replace `ID` with your phone's session ID from `yagent session list`.
   list`. Only the sessions you choose can use the wrapped program.
 - **The profile.** The one for the program: `shell` for bash, zsh, fish and
   other shells you type into, `powershell` and `cmd` on Windows, and the
-  coding agents' own (`claude`, `codex`, `copilot`, `aider`, `goose`, `crush`, `opencode`,
+  coding agents' own (`claude`, `codex`, `copilot`, `agy`, `aider`, `goose`, `crush`, `opencode`,
   `qwen`, `pi`). Any other program gets `generic`, and so does a shell that
   runs a command or a script (`bash -c ...`, `bash build.sh`). `--profile`
   chooses another.
@@ -113,9 +116,9 @@ trust and choose the control level on the host.
   `ssh`, `read -s`), ordinary text from the phone is refused, so a chat message
   is never typed as a password. The `shell`, `generic`, `cmd` and `powershell`
   profiles send a card instead. Its answer is typed into the prompt and is not
-  logged or sent back to the phone. Like any message you send, the answer
-  stays in the phone's chat history. If that matters to you, type the password
-  on the computer. For an empty answer, send `/shell /return`.
+  logged or sent back to the phone. The masked field saves only bullets in
+  chat history. Older clients and manually typed commands may keep the
+  password in history. For an empty answer, send `/shell /return`.
   Raw `/keys` in `keys` mode can bypass this check.
 - **Menus are protected.** While a menu that the profile recognizes is open,
   plain text is refused, because a digit would pick an option. Answer the
@@ -201,6 +204,62 @@ is optional if it has a default or if its key ends in `?`. Every value is
 checked before the answer is accepted. `examples/remote-agent/` has a complete
 example.
 
+## Any MCP client: `yagent mcp`
+
+`yagent mcp` is an MCP server on standard input and output. It gives any MCP
+client a way to reach your phone, even one that `yagent run` didn't start.
+
+The Y-Agent Console adds and removes it for Claude Code, Codex, GitHub Copilot,
+Antigravity and Qwen Code: open **Ask & Notify** and click **Connect**. By hand:
+
+```sh
+claude mcp add --scope user yagent -- yagent mcp --wait 1500     # Claude Code
+codex mcp add yagent -- yagent mcp                               # OpenAI Codex
+```
+
+Clients that use a JSON configuration usually take this form:
+
+```json
+{
+    "mcpServers": {
+        "yagent": { "command": "yagent", "args": ["mcp"] }
+    }
+}
+```
+
+If the client doesn't find `yagent`, give its full path. Some clients pass only
+part of your environment to a server. If the tools report that there is no
+`yagentd` socket, set `YAGENT_SOCKET` in the client's configuration. On Linux,
+for example: `codex mcp add yagent --env
+YAGENT_SOCKET=/run/yagentd/yagentd.sock -- yagent mcp`.
+
+| Tool | What it does |
+|---|---|
+| `ask_human` | Asks a question on the phone and returns the answer: Approve / Deny, a choice, text, or typed fields. |
+| `notify_human` | Sends a message to the phone. |
+
+| Option | Meaning |
+|---|---|
+| `--sessions IDS` | The phones to reach. The default is your only paired phone; with more than one, this is required. |
+| `--agent NAME` | The name shown on the phone, `mcp` by default. While one request is open, others appear as `NAME-2`, `NAME-3` and so on. |
+| `--wait SECONDS` | How long one tool call waits, 50 by default. Keep it below the client's own tool timeout. |
+
+- **Long questions.** A question stays on the phone for up to 2 hours, but many
+  clients end a tool call much sooner. After `--wait` seconds, `ask_human`
+  returns `"status": "pending"` with a `request_id`, and the agent calls it
+  again with that id to keep waiting.
+- **Only `"approved": true` is permission.** A timeout, a cancelled call, a
+  stopped daemon or any other error returns `"approved": false`.
+- **Questions don't outlive the client.** When it cancels the call or exits, the
+  question is withdrawn from the phone.
+- **The agent decides when to ask.** These tools don't replace the client's own
+  permission prompts. To get those as cards, start the program with
+  `yagent run`.
+
+Inside a program started with `yagent run`, requests go through that run and its
+phones, unless you set `--agent` or `--sessions`. Once that run has ended, they
+fail as `unavailable` and never go to another agent or phone.
+
 ## Files
 
 | Profile | Attach a file on the phone | `/get FILE` |
@@ -248,6 +307,15 @@ settled screen instead.
   reply. The live screen starts visible, including when hooks are
   disabled. Send `/copilot /screen hide` to hide it and `/copilot /stop` to
   interrupt a turn. Batch prompts (`copilot -p`) use `generic`.
+- **Google Antigravity CLI** (`agy`). Run `agy` in the project folder on the
+  computer first. Sign in and review folder trust. Command, file and access
+  approvals show the preview. Some choices also grant future access. The card
+  for a long file shows part of it and how many lines are left out. When
+  Antigravity shortens a long command, review it on the computer.
+  In its default Auto mode it makes edits and runs safe commands without
+  asking. The live screen starts visible. Send `/agy /screen hide` to hide it
+  and `/agy /stop` to interrupt a turn. Headless prompts (`agy -p`),
+  `--server`, `--remote-agent` and subcommands use `generic`.
 - **aider** starts with `--no-pretty`, so its output is plain text. It edits
   files without asking, and `/aider /undo` reverts an edit.
 - **Crush** has no answer hook, so each answer is read from the visible
@@ -289,7 +357,7 @@ settled screen instead.
 `y-run-<name>`:
 
 ```sh
-sudo plugins/remote/scripts/install-remote.sh --system                       # a shell; it asks which session to use
+sudo plugins/remote/scripts/install-remote.sh --system      # a shell; it asks which session to use
 sudo plugins/remote/scripts/install-remote.sh --system --name claude --profile claude --new-session -- claude
 sudo plugins/remote/scripts/install-remote.sh --system --uninstall --name claude
 ```

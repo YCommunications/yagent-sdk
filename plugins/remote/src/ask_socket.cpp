@@ -226,11 +226,36 @@ namespace yrun
         return kExitUnavailable;
     }
 
+    json::Value AskSteps::handle(const json::Value &request)
+    {
+        auto v = json::Value::object();
+        const std::string id = request.get_string("conversation");
+        const auto it = steps_.find(id);
+        if (id.empty() || (!request.contains("step") && it == steps_.end()))
+        {
+            v.set("status", "error");
+            v.set("error", id.empty() ? "step needs a conversation" : "no model call of this turn was announced");
+            return v;
+        }
+        v.set("status", "accepted");
+        if (request.contains("step"))
+        {
+            if (it == steps_.end() && steps_.size() >= 64)
+                steps_.clear(); // conversations that never ended a turn
+            steps_[id] = request.get_int("step");
+            return v;
+        }
+        v.set("step", it->second);
+        steps_.erase(it);
+        return v;
+    }
+
     std::optional<json::Value> ask_call(const std::string &socket_path,
                                         const json::Value &request,
                                         int wait_ms,
                                         std::string *err,
-                                        bool *no_server)
+                                        bool *no_server,
+                                        const std::atomic<bool> *cancel)
     {
         if (no_server)
             *no_server = false;
@@ -261,6 +286,13 @@ namespace yrun
         const std::uint64_t deadline = mono_ms() + static_cast<std::uint64_t>(wait_ms);
         while (buf.find('\n') == std::string::npos)
         {
+            if (cancel && cancel->load())
+            {
+                if (err)
+                    *err = "cancelled";
+                ipc::close_socket(fd);
+                return std::nullopt;
+            }
             const std::uint64_t now = mono_ms();
             if (now >= deadline)
             {
@@ -270,7 +302,7 @@ namespace yrun
                 return std::nullopt;
             }
             ipc::PollFd pfd{fd, ipc::kPollIn, 0};
-            const int pr = ipc::poll_sockets(&pfd, 1, static_cast<int>(std::min<std::uint64_t>(deadline - now, 60000)));
+            const int pr = ipc::poll_sockets(&pfd, 1, static_cast<int>(std::min<std::uint64_t>(deadline - now, cancel ? 200 : 60000)));
             if (pr < 0 && errno == EINTR)
                 continue;
             if (pr <= 0)

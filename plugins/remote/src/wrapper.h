@@ -64,6 +64,9 @@ namespace yrun
         // no socket, print its result on stdout and exit with the ask
         // contract's code.
         std::string once_request;
+        // The caller holds standard input open while it wants the answer: its
+        // end withdraws the question.
+        bool once_until_eof = false;
     };
 
     // Runs until the child exits (returning its exit code) or, with

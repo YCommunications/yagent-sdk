@@ -17,6 +17,7 @@ in **Remote Agents** or pass a profile name or JSON path to `--profile`.
 | `claude` | Claude Code | each answer as a message; the live screen with `/claude /screen` | permission prompts, edits and questions; `/stop` sends Esc | saved in a temp directory; the path is added to your prompt |
 | `codex` | OpenAI Codex CLI | live screen and each answer as a message | command, edit, network and permission approvals, questions and menus. `/stop` sends Esc | as `claude` |
 | `copilot` | GitHub Copilot CLI | live screen and each answer as a message | command and file approvals, choice and text questions. `/stop` sends Ctrl-C | as `claude` |
+| `agy` | Google Antigravity CLI | live screen and each answer as a message | command, file and access approvals, choice and write-in questions. `/stop` sends Esc | as `claude` |
 | `qwen` | Qwen Code | each answer as a message | question forms (one card per tab) and permission menus; `/stop` sends Esc | as `claude` |
 | `opencode` | OpenCode | each answer as a message | Allow once / Allow always / Reject, and question dialogs; `/stop` sends Esc twice | as `claude` |
 | `pi` | Pi | each answer as a message | none (Pi doesn't ask permission); `/stop` sends Esc | as `claude` |
@@ -187,7 +188,7 @@ A detector is active only when its section is present.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `asks.parsers` | [string] | Screen parsers to try in order. Choose from `line`, `yes_no`, `menu`, `buttons`, `claude`, `codex`, `copilot`, `opencode`, `crush`, `qwen`. |
+| `asks.parsers` | [string] | Screen parsers to try in order. Choose from `line`, `yes_no`, `menu`, `buttons`, `claude`, `codex`, `copilot`, `agy`, `opencode`, `crush`, `qwen`. |
 | `asks.idle_ms` | int | How long a prompt must stay unchanged before its card is sent. |
 | `asks.secret.patterns` | [regex] | Password prompts: a card whose answer is typed while the program hides its input, and is not shown again. A program that reads a whole line with the echo off gets one whatever its text. The patterns are for programs that read key by key (`sudo` showing `*`, a remote `sudo` over `ssh`). Case is ignored. `shell`, `generic`, `cmd`, `powershell`: on. |
 | `asks.text.patterns` | [regex] | A match on the cursor row makes a card that takes a typed answer. Case is ignored. |
@@ -222,7 +223,7 @@ A detector is active only when its section is present.
 |---|---|---|
 | `launch.program`, `launch.args` | string, [string or object] | Arguments added when the program is started directly. `{y-run}` becomes the path of `y-run`. Use `{y-run:json}` for a quoted string inside an argument, as in Codex's TOML array. |
 | `launch.env` | {name: value} | Environment variables set for the program. |
-| `launch.files` | {key: {`name`, `text` \| `lines` \| `json`}} | Files written to a private directory for the run and removed afterwards. `{file:KEY}` becomes the file's path. `{launch-dir}` becomes the directory's path. |
+| `launch.files` | {key: {`name`, `text` \| `lines` \| `json`}} | Files written to a private directory for the run and removed afterwards. `name` is a file, or one folder and a file (`.agents/hooks.json`). `{file:KEY}` becomes the file's path. `{launch-dir}` becomes the directory's path. |
 | `launch.hook` | bool | `false` when the arguments don't install an answer hook (`aider`). |
 
 Launch rules aren't applied when the program is started through a shell
@@ -312,6 +313,26 @@ on the live screen. The profile leaves saved settings and permissions alone.
 Approvals use a digit for Yes and Esc to reject and stop. Questions use the
 arrow keys and Enter. For **Other**, Y Remote waits for the text field before
 typing the answer. Folder trust, setup and paged previews need local review.
+
+### Google Antigravity CLI
+
+Start with `yagent run --name agy --sessions ID -- agy` or continue with
+`yagent run --name agy --sessions ID -- agy --continue`, where `ID` is your
+phone's session from `yagent session list`. The profile adds `--no-server` and
+`--add-dir` with a temporary folder that holds its hooks, so that folder is
+part of the workspace during the run. Your saved settings, hooks and
+permissions stay as they are. Antigravity gives the hook the path of its local
+transcript, and `y-run hook --agy` forwards only the completed turn's final
+reply. `y-run hook --agy-step`, run before each model call, notes the step it
+starts at, so an earlier reply is never taken for this turn's. If hooks are blocked or the transcript is unavailable, read the
+response on the live screen.
+
+A digit answers an approval or a question. In a question that allows several
+options, digits toggle them and Enter submits. **Write-in...** takes typed text.
+Once its field is open on the computer, only text can answer. The card for a
+long file shows part of it and how many lines are left out. A shortened
+command ("⋯ (44 lines hidden)"), folder trust and menus such as `/model` need
+local review.
 
 ## Adding a screen parser
 

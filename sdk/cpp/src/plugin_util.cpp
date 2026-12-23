@@ -23,6 +23,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <streambuf>
 #include <system_error>
 #include <thread>
 
@@ -1067,6 +1071,147 @@ namespace agent::plugin::util
                        reinterpret_cast<HANDLE>(::_get_osfhandle(::_fileno(stdout))));
 #endif
         return true;
+    }
+
+    namespace
+    {
+        std::string host_name()
+        {
+#ifdef _WIN32
+            std::string name = env_utf8(L"COMPUTERNAME");
+#else
+            char buf[256] = {0};
+            std::string name = ::gethostname(buf, sizeof(buf) - 1) == 0 ? buf : "";
+            // The short name, as syslog writes it.
+            if (const auto dot = name.find('.'); dot != std::string::npos)
+                name.resize(dot);
+#endif
+            for (char &c : name)
+                if (c == ' ')
+                    c = '-';
+            return name.empty() ? "localhost" : name;
+        }
+
+        long process_id()
+        {
+#ifdef _WIN32
+            return static_cast<long>(::GetCurrentProcessId());
+#else
+            return static_cast<long>(::getpid());
+#endif
+        }
+
+        // "2026-12-21T10:22:33.123-05:00", local time.
+        std::string log_timestamp()
+        {
+            using namespace std::chrono;
+            const auto since = system_clock::now().time_since_epoch();
+            const std::time_t t = static_cast<std::time_t>(duration_cast<seconds>(since).count());
+            const int ms = static_cast<int>(duration_cast<milliseconds>(since).count() % 1000);
+            std::tm tm{};
+            char date[32] = {0};
+            char zone[8] = {0};
+            if (!local_time(t, tm) ||
+                std::strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%S", &tm) == 0)
+                return "-";
+            // The offset from the two calendar times: strftime's %z is a name
+            // on some Windows runtimes.
+            std::tm utc{};
+            utc_time(t, utc);
+            int minutes = (tm.tm_hour - utc.tm_hour) * 60 + (tm.tm_min - utc.tm_min);
+            if (tm.tm_year != utc.tm_year)
+                minutes += tm.tm_year > utc.tm_year ? 1440 : -1440;
+            else if (tm.tm_yday != utc.tm_yday)
+                minutes += tm.tm_yday > utc.tm_yday ? 1440 : -1440;
+            const int abs = minutes < 0 ? -minutes : minutes;
+            std::snprintf(zone, sizeof(zone), "%c%02d:%02d", minutes < 0 ? '-' : '+',
+                          (abs / 60) % 100, abs % 60);
+            char out[64];
+            std::snprintf(out, sizeof(out), "%s.%03d%s", date, ms, zone);
+            return out;
+        }
+
+        // Standard error goes to the systemd journal: $JOURNAL_STREAM is then
+        // "<device>:<inode>" of it (systemd.exec(5)).
+        bool stderr_is_journal()
+        {
+#ifdef _WIN32
+            return false;
+#else
+            const char *stream = std::getenv("JOURNAL_STREAM");
+            struct stat st{};
+            if (!stream || ::fstat(STDERR_FILENO, &st) != 0)
+                return false;
+            return std::to_string(st.st_dev) + ":" + std::to_string(st.st_ino) == stream;
+#endif
+        }
+
+        // Collects each thread's text until its line ends, then hands the
+        // stamped line to the real buffer in one piece.
+        class StampingBuf : public std::streambuf
+        {
+        public:
+            StampingBuf(std::streambuf *out, const std::string &program)
+                : out_(out), tag_(" " + host_name() + " " + program + "[" +
+                                  std::to_string(process_id()) + "]: ") {}
+
+        protected:
+            int_type overflow(int_type c) override
+            {
+                if (traits_type::eq_int_type(c, traits_type::eof()))
+                    return traits_type::not_eof(c);
+                const char ch = traits_type::to_char_type(c);
+                xsputn(&ch, 1);
+                return c;
+            }
+
+            std::streamsize xsputn(const char *s, std::streamsize n) override
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                std::string_view text(s, static_cast<std::size_t>(n));
+                const auto id = std::this_thread::get_id();
+                for (;;)
+                {
+                    const auto eol = text.find('\n');
+                    if (eol == std::string_view::npos)
+                        break;
+                    std::string line;
+                    if (const auto it = partial_.find(id); it != partial_.end())
+                    {
+                        line = std::move(it->second);
+                        partial_.erase(it);
+                    }
+                    line.append(text.substr(0, eol));
+                    text.remove_prefix(eol + 1);
+                    if (line.empty())
+                        continue; // a blank line says nothing in a log
+                    line = log_timestamp() + tag_ + line + "\n";
+                    out_->sputn(line.data(), static_cast<std::streamsize>(line.size()));
+                    out_->pubsync();
+                }
+                if (!text.empty())
+                    partial_[id].append(text);
+                return n;
+            }
+
+            // std::cerr flushes after every `<<`; an unfinished line waits.
+            int sync() override { return 0; }
+
+        private:
+            std::streambuf *out_;
+            const std::string tag_;
+            std::mutex mu_;
+            std::map<std::thread::id, std::string> partial_;
+        };
+    } // namespace
+
+    void stamp_log_lines(const std::string &program)
+    {
+        static std::atomic<bool> done{false};
+        if (stderr_is_journal() || done.exchange(true))
+            return;
+        // Never freed: threads and destructors may log until the very end.
+        std::cerr.rdbuf(new StampingBuf(std::cerr.rdbuf(), program));
     }
 
 #ifdef _WIN32

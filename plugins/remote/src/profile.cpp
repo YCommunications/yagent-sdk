@@ -204,8 +204,8 @@ namespace yrun
         std::string t = arg.text;
         if (!files.empty() && t.find("{launch-dir}") != std::string::npos)
         {
-            const auto &path = files.front().second;
-            substitute(t, "{launch-dir}", path.substr(0, path.find_last_of("/\\")));
+            const auto &[key, path] = files.front();
+            substitute(t, "{launch-dir}", key.empty() ? path : path.substr(0, path.find_last_of("/\\")));
         }
         const std::string exe = self.empty() ? "y-run" : self;
         substitute(t, "{y-run}", exe);
@@ -724,9 +724,14 @@ namespace yrun
                     LaunchFile lf;
                     lf.key = key;
                     lf.name = f.is_object() ? f.get_string("name") : std::string{};
-                    if (key.empty() || lf.name.empty() || lf.name == "." || lf.name == ".." ||
-                        lf.name.find('/') != std::string::npos)
-                        return fail("launch.files: \"" + key + "\" needs a plain file \"name\"");
+                    // "FILE", or "DIR/FILE" for a program that looks in a
+                    // folder of its own (Antigravity: .agents/hooks.json).
+                    const auto parts = split(lf.name, '/');
+                    if (key.empty() || lf.name.empty() || parts.size() > 2 ||
+                        lf.name.find('\\') != std::string::npos ||
+                        std::any_of(parts.begin(), parts.end(), [](const std::string &s)
+                                    { return s.empty() || s == "." || s == ".."; }))
+                        return fail("launch.files: \"" + key + "\" needs a \"name\": a file, or one folder and a file");
                     if (std::any_of(p.launch.files.begin(), p.launch.files.end(), [&](const LaunchFile &existing)
                                     { return existing.key == key || existing.name == lf.name; }))
                         return fail("launch.files keys and names must be unique");
@@ -963,6 +968,40 @@ namespace yrun
             return true;
         }
 
+        // Print mode, the web UI and the subcommands draw no dialogs here. A
+        // shared server or a cloud agent would not run this run's hook.
+        // -i takes an initial prompt.
+        bool interactive_agy(const std::vector<std::string> &command)
+        {
+            for (std::size_t i = 1; i < command.size(); ++i)
+            {
+                // Go flags: one dash or two, the value after "=" or a space.
+                std::string arg = command[i];
+                if (arg == "--")
+                    break;
+                if (!arg.starts_with('-'))
+                {
+                    for (const char *verb : {"acp", "agent", "agents", "agentview", "changelog", "conversations",
+                                             "help", "install", "login", "logout", "mcp", "mic-serve", "models",
+                                             "plugin", "plugins", "remote-control", "server", "update", "usage"})
+                        if (arg == verb)
+                            return false;
+                    continue;
+                }
+                arg.erase(0, arg.starts_with("--") ? 2 : 1);
+                const auto eq = arg.find('=');
+                const std::string name = arg.substr(0, eq);
+                for (const char *flag : {"p", "print", "prompt", "hub", "help", "h", "version", "server", "remote-agent"})
+                    if (name == flag)
+                        return false;
+                for (const char *flag : {"add-dir", "agent", "conversation", "effort", "i", "log-file", "mode", "model",
+                                         "project", "prompt-interactive", "r", "resume", "settings"})
+                    if (eq == std::string::npos && name == flag)
+                        ++i;
+            }
+            return true;
+        }
+
         // Only the local interactive Codex client has both a composer and
         // a notifier running under this wrapper. Leave batch jobs, account
         // management and remote app servers on the ordinary CLI profile.
@@ -1042,6 +1081,8 @@ namespace yrun
         if (base == "codex" && !interactive_codex(command))
             return "generic";
         if (base == "copilot" && !interactive_copilot(command))
+            return "generic";
+        if (base == "agy" && !interactive_agy(command))
             return "generic";
         if (is_posix_shell(base) || base == "pwsh" || base == "powershell" || base == "cmd")
         {

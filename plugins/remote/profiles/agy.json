@@ -1,0 +1,90 @@
+{
+  "schema": "y-run-profile/1",
+  "name": "agy",
+  "version": "1.0.1",
+  "description": "Google Antigravity CLI. Send multiline prompts and attachments, answer questions and review commands, file changes and file access. Temporary hooks send each final answer as a message. They are loaded with --add-dir, so their folder is part of the workspace for the run. The live screen shows previews and errors. /screen hide hides it and /stop sends Esc. Review folder trust and shortened commands on the computer.",
+  "tested_agents": [
+    "Antigravity CLI 1.6.2 on macOS: command, file creation, file edit and file access approvals, single and multiple choice questions, write-in answers, shortened previews and Esc, recorded from live sessions. Linux and Windows have not been tested live."
+  ],
+  "os": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "render": "screen",
+  "live_screen": true,
+  "interrupt": "\\e",
+  "input": {
+    "mode": "prompt",
+    "submit": "\r",
+    "submit_delay_ms": 150,
+    "ascii_punctuation": false
+  },
+  "multimedia": {
+    "read": true,
+    "write": false,
+    "dir": "tmp",
+    "prompt": "{text} {files}"
+  },
+  "launch": {
+    "program": "agy",
+    "args": [
+      "--no-server",
+      "--add-dir",
+      "{launch-dir}"
+    ],
+    "files": {
+      "hooks": {
+        "name": ".agents/hooks.json",
+        "json": {
+          "y-remote": {
+            "PreInvocation": [
+              {
+                "type": "command",
+                "command": "\"{y-run}\" hook --agy-step",
+                "timeout": 5
+              }
+            ],
+            "Stop": [
+              {
+                "type": "command",
+                "command": "\"{y-run}\" hook --agy --error error",
+                "timeout": 10
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "result": {
+    "idle_ms": 4000,
+    "input_row": "^> *$",
+    "echo_row": "^> \\S"
+  },
+  "asks": {
+    "idle_ms": 1000,
+    "parsers": [
+      "agy"
+    ],
+    "menu": {
+      "cursor": [
+        ">"
+      ],
+      "answer": "{n}"
+    }
+  },
+  "prompt_notice": {
+    "enabled": true,
+    "idle_ms": 3000,
+    "patterns": [
+      "enter (Confirm|Select|Submit)",
+      "⚑ [0-9]+ needs? you"
+    ]
+  },
+  "limits": {
+    "message_bytes": 10240,
+    "screen_lines": 60,
+    "snapshot_interval_ms": 3000
+  }
+}

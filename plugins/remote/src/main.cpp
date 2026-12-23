@@ -16,6 +16,7 @@
 //   yagent run --name N --sessions ID ... [-- CMD ARGS]   →  y-run run --token-fd F ...
 //   yagent ask QUESTION ...                                →  y-run ask ...
 //   yagent notify TEXT ...                                 →  y-run notify ...
+//   yagent mcp ...                                         →  y-run mcp ...
 //
 // It is shipped as source so it can be edited and rebuilt against the
 // unchanged binary yagentd and yagent; see README.md.
@@ -23,6 +24,7 @@
 #include "asks.h"
 #include "detect.h"
 #include "json.h"
+#include "mcp.h"
 #include "output.h"
 #include "profile.h"
 #include "screen.h"
@@ -33,8 +35,10 @@
 #include "agent/plugin_util.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -42,8 +46,11 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <thread>
 #include <string>
@@ -90,7 +97,7 @@ Remote access:
                               are accepted once the phone has seen the run.
 
 Program and display:
-  --profile NAME|PATH         Built-in: generic, shell, claude, codex, copilot,
+  --profile NAME|PATH         Built-in: generic, shell, claude, codex, copilot, agy,
                               aider, goose, crush, opencode, qwen, pi;
                               cmd and powershell
                               on Windows. Also accepts a profile JSON file.
@@ -146,6 +153,7 @@ Everyday commands (use the yagent launcher):
   yagent run ...                   Start a remotely controlled program.
   yagent ask "QUESTION" ...        Ask a question and wait for an answer.
   yagent notify "TEXT" ...         Send a notification to the phone.
+  yagent mcp ...                   MCP server: any MCP client can do both.
 
 Quick start:
   yagent run -- zsh                (or bash, powershell, claude, ...)
@@ -156,6 +164,7 @@ Help for each command:
   yagent run --help                Setup, permissions, profiles and limits.
   yagent ask --help                Questions, typed fields and JSON results.
   yagent notify --help             Notification delivery and priority.
+  yagent mcp --help                Client setup and tools.
 
 Profile and integration tools:
   y-run check-profile NAME|PATH    Validate a profile and show its settings.
@@ -163,7 +172,7 @@ Profile and integration tools:
   y-run hook [options] [JSON]      Send a program's final answer to the phone.
 
 Use `y-run COMMAND --help` or `y-run help COMMAND` for command details.
-The run, ask and notify commands are also available directly through y-run;
+The run, ask, notify and mcp commands are also available directly through y-run;
 `yagent run` handles agent registration and authentication for you.
 
 Other options:
@@ -198,7 +207,8 @@ Question and answer:
     choice                    Choose from the supplied options.
     text                      Enter a free-text answer.
     form                      Fill in fields without choosing an option.
-  --option KEY=LABEL          Add an option. Repeat for each choice.
+  --option KEY=LABEL          Add an option. Repeat for each choice. The key
+                              "other" is reserved for --other.
   --multi                     Allow more than one selected option.
   --other                     Allow a free-text "Other" answer.
   --field SPEC                Add a typed field (see below). Repeatable.
@@ -282,6 +292,45 @@ Result:
 )";
     }
 
+    void print_mcp_help()
+    {
+        std::cout << R"(yagent mcp - let an MCP client reach the phone
+
+Usage:
+  yagent mcp [options]
+
+An MCP server on standard input and output. The MCP client (Claude Code,
+Codex, Cursor, ...) starts it; there is nothing to run by hand. Its tools:
+  ask_human                   Ask a question on the phone: approve or deny,
+                              choices, text, or typed fields.
+  notify_human                Send a message to the phone.
+
+Options:
+  --sessions IDS              Session IDs or unique prefixes of the phones to
+                              reach. Default: the only paired phone.
+  --agent NAME                The name the phone shows (default: mcp). Without
+                              --sessions, a running agent of that name is used
+                              with its own sessions. While one request is open,
+                              others are NAME-2, NAME-3 and so on.
+  --wait SECONDS              How long one tool call waits, 5-7200 (default:
+                              50). After that ask_human returns "pending" and
+                              the client calls it again. Must be less than the
+                              client's own tool timeout.
+
+Inside a program started with `yagent run`, requests go through that run
+unless --agent or --sessions is given. Once it has ended, they fail.
+
+Set up a client:
+  claude mcp add yagent -- yagent mcp --wait 1500
+  codex mcp add yagent -- yagent mcp
+
+Only "approved": true in the result is permission. A timeout, a cancelled call
+or an error never is. If the client stops, its open questions are withdrawn.
+
+Exit codes: 0 the client closed the connection, 64 invalid arguments.
+)";
+    }
+
     void print_hook_help()
     {
         std::cout << R"(y-run hook - forward a program's final answer to its phone
@@ -290,6 +339,8 @@ Usage:
   y-run hook --text FIELD [--error FIELD]... [--when FIELD=VALUE]...
              [--skip-prefix FIELD=PREFIX]... [JSON]
   y-run hook --copilot [JSON]
+  y-run hook --agy [--error FIELD]... [JSON]
+  y-run hook --agy-step [JSON]
 
 Called by a program's completion hook, usually configured by a profile.
 Reads a JSON event from the final argument or stdin and sends its answer to
@@ -303,6 +354,11 @@ Options:
   --text FIELD                Field containing the final answer.
   --copilot                   Read the completed turn from a GitHub Copilot
                               agentStop event's local session transcript.
+  --agy                       Read the completed turn from an Antigravity Stop
+                              event's local transcript. Prints {}, which
+                              Antigravity expects.
+  --agy-step                  Note the step an Antigravity PreInvocation event
+                              starts at. --agy sends no answer without it.
   --error FIELD               Error field. Repeat to combine fields.
   --when FIELD=VALUE          Forward matching events. All filters must match.
   --skip-prefix FIELD=PREFIX  Ignore events where this field starts with PREFIX.
@@ -310,7 +366,7 @@ Options:
 Example:
   y-run hook --text message --when type=done '{"type":"done","message":"Ready"}'
 
-Normal operation writes nothing to stdout; diagnostics go to stderr.
+Except with --agy, normal operation writes nothing to stdout; diagnostics go to stderr.
 Always exits 0 so a reporting failure does not fail the wrapped program.
 )";
     }
@@ -346,8 +402,8 @@ Exit codes: 0 complete, 1 profile/file error, 64 invalid arguments.
 Usage:
   y-run check-profile NAME|PATH
 
-Use a built-in name (generic, shell, claude, codex, copilot, aider, goose, crush,
-opencode, qwen, pi; cmd and powershell on Windows) or a profile JSON file.
+Use a built-in name (generic, shell, claude, codex, copilot, agy, aider, goose,
+crush, opencode, qwen, pi; cmd and powershell on Windows) or a profile JSON file.
 Print the resolved source, display and input settings, question detection,
 hook configuration and output limits. No daemon connection is needed.
 
@@ -367,6 +423,8 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
             print_ask_help();
         else if (command == "notify")
             print_notify_help();
+        else if (command == "mcp")
+            print_mcp_help();
         else if (command == "hook")
             print_hook_help();
         else if (command == "replay")
@@ -404,6 +462,21 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
     void print_result(const yrun::json::Value &v)
     {
         std::cout << v.dump() << std::endl;
+    }
+
+    // The first line of standard input, for a sender that writes only that.
+    std::string read_stdin_line()
+    {
+        std::string line;
+        char buf[4096];
+        while (line.find('\n') == std::string::npos)
+        {
+            const std::ptrdiff_t n = yrun::os::read_stdin(buf, sizeof(buf));
+            if (n <= 0)
+                break;
+            line.append(buf, static_cast<std::size_t>(n));
+        }
+        return line.substr(0, line.find('\n'));
     }
 
     int fail_json(const char *status, const std::string &error, int code)
@@ -536,7 +609,14 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
             else if (a == "--once")
             {
                 // One-off ask/notify (see cmd_ask): the request, as JSON.
+                // "-": one line on standard input, which the caller (`y-run
+                // mcp`) then holds open for as long as it wants the answer.
                 o.once_request = need("--once");
+                if (o.once_request == "-")
+                {
+                    o.once_until_eof = true;
+                    o.once_request = read_stdin_line();
+                }
                 if (!yrun::json::Value::parse(o.once_request))
                 {
                     std::cerr << "y-run run: --once needs an ask/1 request (JSON)\n";
@@ -659,6 +739,18 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
         return !path.empty() && agent::plugin::util::is_executable_file(path);
     }
 
+    // yagent: the one that started us, next to us, or on PATH.
+    std::string yagent_launcher()
+    {
+        const std::string beside =
+            yrun::self_exe_dir() + yrun::os::path_separator() + "yagent" + agent::plugin::util::kExecutableSuffix;
+        if (const char *env = std::getenv("YAGENT_BIN"); env && *env)
+            return env;
+        if (!yrun::self_exe_dir().empty() && executable(beside))
+            return beside;
+        return "yagent";
+    }
+
     // Send `req` to the agent. When `agent` is named and no wrapper by that
     // name is running, ask once as that agent instead: through `yagent run
     // --once`, which provisions it with the daemon and hands this binary its
@@ -721,16 +813,7 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
                                  " --sessions ID --no-child`. Find IDs with `yagent session list`.",
                              kExitUnavailable);
 
-        // yagent: the one that started us, next to us, or on PATH.
-        std::string launcher;
-        const std::string beside =
-            yrun::self_exe_dir() + yrun::os::path_separator() + "yagent" + agent::plugin::util::kExecutableSuffix;
-        if (const char *env = std::getenv("YAGENT_BIN"); env && *env)
-            launcher = env;
-        else if (!yrun::self_exe_dir().empty() && executable(beside))
-            launcher = beside;
-        else
-            launcher = "yagent";
+        const std::string launcher = yagent_launcher();
         if (one_off)
             std::fprintf(stderr, "y-run: asking once as agent '%s' in %s.\n", agent.c_str(), where.c_str());
         else
@@ -971,6 +1054,204 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
         return call_agent(agent, sessions, req, 60000, &yrun::notify_exit_code, one_off);
     }
 
+    // ---------------------------------------------------------------------
+    // mcp
+    // ---------------------------------------------------------------------
+
+    // How `y-run mcp` reaches the phone, one call per question or message:
+    // the run it is inside, else a running agent of the name, else a one-off
+    // agent, each on a connection of its own, so requests do not replace or
+    // wait for each other. A name serves one one-off at a time (across
+    // clients too), so the next free of NAME, NAME-2, ... is used.
+    class McpRoute
+    {
+    public:
+        McpRoute(std::string agent, std::string sessions)
+            : explicit_(!agent.empty() || !sessions.empty()), agent_(agent.empty() ? "mcp" : std::move(agent)),
+              sessions_(std::move(sessions))
+        {
+        }
+
+        yrun::json::Value call(const yrun::json::Value &request, yrun::CancelToken &cancel)
+        {
+            const int wait_ms = request.get_string("op") == "ask"
+                                    ? static_cast<int>(request.get_int("timeout") * 1000 + 30000)
+                                    : 60000;
+            const char *parent = std::getenv("YRUN_SOCKET");
+            if (!explicit_ && parent && *parent)
+            {
+                auto req = request;
+                from_parent_run(req);
+                if (auto r = over_socket(parent, req, wait_ms, cancel))
+                    return *r;
+                // Never another agent instead: it may answer to other phones.
+                return result("unavailable", "the `yagent run` this program was started in has ended");
+            }
+            // With --sessions the request must reach those phones, and a
+            // running agent keeps its own: it is not used then.
+            if (sessions_.empty())
+            {
+                if (auto r = over_socket(yrun::agent_socket_path(agent_), request, wait_ms, cancel))
+                    return *r;
+            }
+            constexpr int kNames = 16;
+            for (int i = 1; i <= kNames; ++i)
+            {
+                if (cancel.cancelled())
+                    return result("cancelled", "");
+                const std::string name = i == 1 ? agent_ : agent_ + "-" + std::to_string(i);
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (!used_.insert(name).second)
+                        continue;
+                }
+                auto r = one_off(name, request, cancel);
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    used_.erase(name);
+                }
+                if (r.get_string("reason") != "name_in_use")
+                    return r;
+            }
+            return result("unavailable", "too many requests are open as '" + agent_ + "'");
+        }
+
+    private:
+        static yrun::json::Value result(const char *status, const std::string &error)
+        {
+            auto v = yrun::json::Value::object();
+            v.set("status", status);
+            if (!error.empty())
+                v.set("error", error);
+            return v;
+        }
+
+        // nullopt: nothing listens there.
+        static std::optional<yrun::json::Value> over_socket(const std::string &socket, const yrun::json::Value &req,
+                                                            int wait_ms, yrun::CancelToken &cancel)
+        {
+            std::string err;
+            bool no_server = false;
+            if (auto r = yrun::ask_call(socket, req, wait_ms, &err, &no_server, &cancel.flag()))
+                return r;
+            if (cancel.cancelled())
+                return result("cancelled", "");
+            if (no_server)
+                return std::nullopt;
+            return result("unavailable", err);
+        }
+
+        yrun::json::Value one_off(const std::string &name, const yrun::json::Value &request,
+                                  yrun::CancelToken &cancel)
+        {
+            std::vector<std::string> args = {yagent_launcher(), "run"};
+            if (const std::string self = yrun::self_exe_path(); !self.empty())
+                args.insert(args.end(), {"--y-run", self});
+            args.insert(args.end(), {"--name", name});
+            if (!sessions_.empty())
+                args.insert(args.end(), {"--sessions", sessions_});
+            args.insert(args.end(), {"--no-child", "--once", "-"});
+            auto child = std::make_shared<yrun::os::PipedChild>();
+            if (!child->start(args))
+                return result("unavailable", "cannot start " + args[0] + ": " + std::strerror(errno));
+            child->write(request.dump() + "\n");
+            // The end of its input withdraws the question; so does this
+            // process going away, however it ends.
+            cancel.on_cancel([child]
+                             { child->close_input(); });
+            const std::string out = child->read_all(1u << 20);
+            cancel.on_cancel(nullptr);
+            auto r = yrun::json::Value::parse(out.substr(0, out.find('\n')));
+            if (!r || !r->is_object())
+                return result("unavailable", "the one-off agent ended without a result; its messages are in this "
+                                             "MCP server's log");
+            return *r;
+        }
+
+        const bool explicit_;
+        const std::string agent_, sessions_;
+        std::mutex mu_;
+        std::set<std::string> used_;
+    };
+
+    int cmd_mcp(int argc, char **argv)
+    {
+        std::string agent, sessions;
+        int wait = yrun::McpServer::kDefaultWaitSeconds;
+        for (int i = 0; i < argc; ++i)
+        {
+            const std::string a = argv[i];
+            if (is_help(a))
+            {
+                print_mcp_help();
+                return 0;
+            }
+            // Standard output is the client's: errors go to stderr.
+            if (a != "--agent" && a != "--sessions" && a != "--wait")
+            {
+                std::cerr << "y-run mcp: unknown option '" << a << "'. See `yagent mcp --help`.\n";
+                return kExitUsage;
+            }
+            const std::string v = i + 1 < argc ? argv[++i] : "";
+            if (v.empty())
+            {
+                std::cerr << "y-run mcp: " << a << " requires a value. See `yagent mcp --help`.\n";
+                return kExitUsage;
+            }
+            if (a == "--agent")
+                agent = v;
+            else if (a == "--sessions")
+                sessions = v;
+            else
+            {
+                std::size_t n = 0;
+                if (!parse_size(v, n) || n < 5 || n > yrun::kMaxAskSeconds)
+                {
+                    std::cerr << "y-run mcp: --wait must be 5-7200 seconds.\n";
+                    return kExitUsage;
+                }
+                wait = static_cast<int>(n);
+            }
+        }
+#ifdef SIGPIPE
+        std::signal(SIGPIPE, SIG_IGN); // the client going away is seen on stdin
+#endif
+        McpRoute route(agent, sessions);
+        yrun::McpServer server([&](const yrun::json::Value &req, yrun::CancelToken &cancel)
+                               { return route.call(req, cancel); },
+                               [](const std::string &line)
+                               {
+                                   std::fwrite(line.data(), 1, line.size(), stdout);
+                                   std::fputc('\n', stdout);
+                                   std::fflush(stdout);
+                               },
+                               wait);
+        constexpr std::size_t kMaxLine = 4u << 20;
+        std::string buf;
+        char chunk[65536];
+        while (true)
+        {
+            const std::ptrdiff_t n = yrun::os::read_stdin(chunk, sizeof(chunk));
+            if (n <= 0)
+                break;
+            buf.append(chunk, static_cast<std::size_t>(n));
+            std::size_t start = 0;
+            for (std::size_t nl; (nl = buf.find('\n', start)) != std::string::npos; start = nl + 1)
+                server.handle_line(buf.substr(start, nl - start));
+            buf.erase(0, start);
+            if (buf.size() > kMaxLine)
+            {
+                std::cerr << "y-run mcp: a message is over 4 MiB; stopping.\n";
+                break;
+            }
+        }
+        // Open questions are withdrawn. A one-off agent finishes that by
+        // itself, so a slow one does not hold the client up.
+        server.shutdown(3000);
+        std::cerr.flush();
+        std::_Exit(0);
+    }
+
     // A field of a hook's JSON: a key, or a dotted path into objects and arrays.
     // Strings as they are, other scalars as JSON text, "" when absent.
     std::string hook_field(const yrun::json::Value &doc, const std::string &path)
@@ -1079,6 +1360,103 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
         return {};
     }
 
+    // Antigravity numbers a conversation's steps. Its PreInvocation hook, before
+    // each model call, says how many there are, and the wrapper keeps that
+    // number (`y-run hook --agy-step`); the turn's final reply is the last
+    // call's, so its step is at or after it. Nothing else tells it from an
+    // earlier turn's: the prompt can be the same, and the transcript can lag.
+    std::optional<yrun::json::Value> agy_step(const std::string &socket, const yrun::json::Value &event, bool note)
+    {
+        const auto id = event.get_string("conversationId");
+        const long long step = event.get_int("initialNumSteps");
+        if (id.empty() || event.get_string("rootConversationId", id) != id || (note && step <= 0))
+            return std::nullopt;
+        auto req = yrun::json::Value::object();
+        req.set("v", yrun::kAskProtocol);
+        req.set("op", "step");
+        req.set("conversation", id);
+        if (note)
+            req.set("step", step);
+        from_parent_run(req);
+        std::string err;
+        auto response = yrun::ask_call(socket, req, 2000, &err);
+        if (!response || response->get_string("status") != "accepted")
+        {
+            std::cerr << "y-run hook: " << (response ? response->get_string("error", "refused") : err) << "\n";
+            return std::nullopt;
+        }
+        return response;
+    }
+
+    // Antigravity's Stop hook supplies a transcript's path. Its last record is
+    // the turn's final reply, once it is written: the file can lag the hook, so
+    // wait briefly for one whose step is this turn's.
+    std::string agy_answer(const std::string &socket, const yrun::json::Value &event)
+    {
+        const auto id = event.get_string("conversationId");
+        auto path = event.get_string("transcriptPath");
+        std::replace(path.begin(), path.end(), '\\', '/');
+        // Asked first: the number is good for one turn, a cancelled one too.
+        const auto turn = agy_step(socket, event, /*note*/ false);
+        const long long first_step = turn ? turn->get_int("step") : 0;
+        if (first_step <= 0 || event.get_string("terminationReason") == "USER_CANCELED" ||
+            path.find('\0') != std::string::npos ||
+            !(path.ends_with("/" + id + "/.system_generated/logs/transcript_full.jsonl") ||
+              path.ends_with("/" + id + "/.system_generated/logs/transcript.jsonl")))
+            return {};
+        const std::filesystem::path transcript(std::u8string(path.begin(), path.end()));
+        std::streamoff window = 65536;
+        for (int attempt = 0; attempt < 30; ++attempt)
+        {
+            if (attempt)
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            if (!yrun::os::is_regular_file(path))
+                continue;
+            std::ifstream file(transcript, std::ios::binary | std::ios::ate);
+            const std::streamoff size = file.tellg();
+            if (size <= 0)
+                continue;
+            bool grow = true;
+            while (grow)
+            {
+                const auto count = std::min(window, size);
+                std::string tail(static_cast<std::size_t>(count), '\0');
+                file.seekg(size - count);
+                if (!file.read(tail.data(), count))
+                    break;
+                grow = count < size && window < static_cast<std::streamoff>(yrun::kMaxAskRequestBytes);
+                std::string_view lines(tail);
+                while (!lines.empty())
+                {
+                    const auto nl = lines.rfind('\n');
+                    if (nl == std::string_view::npos && count < size)
+                        break; // partial first record: read more
+                    const auto line = nl == std::string_view::npos ? lines : lines.substr(nl + 1);
+                    lines = nl == std::string_view::npos ? std::string_view{} : lines.substr(0, nl);
+                    if (line.empty())
+                        continue;
+                    const auto record = yrun::json::Value::parse(line);
+                    const std::string type = record ? record->get_string("type") : "";
+                    if (record && type != "USER_INPUT" && record->get_string("source") != "MODEL")
+                        continue; // a note of the program's own
+                    const auto *tools = record ? record->find("tool_calls") : nullptr;
+                    if (type == "PLANNER_RESPONSE" && record->get_string("status") == "DONE" &&
+                        !(tools && tools->is_array() && !tools->items().empty()) &&
+                        record->get_int("step_index") >= first_step)
+                    {
+                        if (auto answer = record->get_string("content"); !yrun::trim(answer).empty())
+                            return answer;
+                    }
+                    grow = false; // being written, or no final reply of this turn (yet)
+                    break;
+                }
+                if (grow)
+                    window *= 2;
+            }
+        }
+        return {};
+    }
+
     // `y-run hook`: what a program's own hook runs, wired in by its profile's
     // launch rule (Claude Code: Stop and StopFailure). Takes the hook's JSON
     // object — the last argument when it is one (programs that run a notify
@@ -1090,7 +1468,7 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
     int cmd_hook(int argc, char **argv)
     {
         std::string text_field, payload;
-        bool copilot = false;
+        bool copilot = false, agy = false, step = false;
         std::vector<std::string> error_fields;
         std::vector<std::pair<std::string, std::string>> when, skip_prefix;
         for (int i = 0; i < argc; ++i)
@@ -1103,6 +1481,11 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
             }
             if (a == "--copilot")
                 copilot = true;
+            else if (a == "--agy" || a == "--agy-step")
+            {
+                (a == "--agy" ? agy : step) = true;
+                std::cout << "{}\n"; // it reads a JSON decision: none
+            }
             else if (a == "--text" || a == "--error" || a == "--when" || a == "--skip-prefix")
             {
                 if (i + 1 >= argc)
@@ -1137,7 +1520,7 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
             else
                 payload = a; // the event, as an argument
         }
-        if (!copilot && text_field.empty())
+        if (!copilot && !agy && !step && text_field.empty())
         {
             std::cerr << "y-run hook: --text FIELD is required. See `y-run hook --help`.\n";
             return 0;
@@ -1169,6 +1552,11 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
             std::cerr << "y-run hook: the event is not a JSON object\n";
             return 0;
         }
+        if (step)
+        {
+            agy_step(socket, *doc, /*note*/ true);
+            return 0;
+        }
         for (const auto &[field, value] : when)
         {
             if (hook_field(*doc, field) != value)
@@ -1185,7 +1573,8 @@ Exit codes: 0 valid, 1 profile error, 64 invalid arguments.
             if (const std::string e = yrun::trim(hook_field(*doc, f)); !e.empty())
                 error += (error.empty() ? "" : ": ") + e;
         }
-        const std::string text = copilot ? copilot_answer(*doc) : hook_field(*doc, text_field);
+        const std::string text = copilot ? copilot_answer(*doc) : agy ? agy_answer(socket, *doc)
+                                                                      : hook_field(*doc, text_field);
         if (text.size() > yrun::kMaxAnswerBytes ||
             error.size() > yrun::kMaxAnswerBytes - text.size())
         {
@@ -1539,6 +1928,8 @@ int main(int argc, char **argv)
         return cmd_ask(argc - 2, argv + 2);
     if (cmd == "notify")
         return cmd_notify(argc - 2, argv + 2);
+    if (cmd == "mcp")
+        return cmd_mcp(argc - 2, argv + 2);
     if (cmd == "hook")
         return cmd_hook(argc - 2, argv + 2);
     if (cmd == "check-profile")

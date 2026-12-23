@@ -968,7 +968,7 @@ namespace yrun
     std::vector<std::string> answer_keys(const DetectedPrompt &p, std::size_t index,
                                          const AskRules &rules, bool line_input)
     {
-        if (index >= p.labels.size())
+        if (index >= p.labels.size() || p.text_only)
             return {};
         // A line-oriented choice list: the number, and Enter when the
         // terminal reads whole lines. The parser stores the digits in keys.
@@ -1056,7 +1056,8 @@ namespace yrun
         // wherever the highlight is, then submit_keys confirms.
         if (p.digit_toggle)
         {
-            if (!p.multi || p.labels.empty() || p.checked.size() != p.labels.size() || p.submit_keys.empty())
+            if (!p.multi || p.text_only || p.labels.empty() || p.checked.size() != p.labels.size() ||
+                p.submit_keys.empty())
                 return {};
             for (const std::size_t c : chosen)
             {

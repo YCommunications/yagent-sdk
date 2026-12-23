@@ -479,7 +479,7 @@ namespace yrun
         }
         else if (a->kind == "text")
         {
-            if (trim(answer_text).empty())
+            if (a->secret ? answer_text.empty() : trim(answer_text).empty())
                 return invalid("this request needs --text \"your answer\"");
         }
         else

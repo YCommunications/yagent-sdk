@@ -14,10 +14,13 @@
 #include "agent/plugin_ipc.h"
 #include "common.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <vector>
 
 #include <fcntl.h>
 #include <pwd.h>
@@ -26,6 +29,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -486,6 +490,127 @@ namespace yrun::os
         else
             ::execvp(args[0].c_str(), cargv.data());
         return -1;
+    }
+
+    struct PipedChild::State
+    {
+        std::mutex mu; // in
+        int in = -1;
+        int out = -1;
+        pid_t pid = -1;
+    };
+
+    PipedChild::PipedChild() : state_(new State) {}
+
+    PipedChild::~PipedChild()
+    {
+        close_input();
+        if (state_->out >= 0)
+            ::close(state_->out);
+        if (state_->pid > 0)
+        {
+            int status = 0;
+            while (::waitpid(state_->pid, &status, 0) < 0 && errno == EINTR)
+            {
+            }
+        }
+        delete state_;
+    }
+
+    bool PipedChild::start(const std::vector<std::string> &args)
+    {
+        if (args.empty())
+        {
+            errno = EINVAL;
+            return false;
+        }
+        std::vector<char *> cargv;
+        for (const auto &a : args)
+            cargv.push_back(const_cast<char *>(a.c_str()));
+        cargv.push_back(nullptr);
+
+        // One start at a time: a fork between another's pipe() and its
+        // FD_CLOEXEC would hold that child's input open.
+        static std::mutex start_mu;
+        std::lock_guard<std::mutex> lk(start_mu);
+        int in[2], out[2];
+        if (::pipe(in) != 0)
+            return false;
+        if (::pipe(out) != 0)
+        {
+            const int e = errno;
+            ::close(in[0]);
+            ::close(in[1]);
+            errno = e;
+            return false;
+        }
+        for (const int fd : {in[0], in[1], out[0], out[1]})
+            ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        const pid_t pid = ::fork();
+        if (pid == 0)
+        {
+            ::signal(SIGPIPE, SIG_DFL);
+            if (::dup2(in[0], STDIN_FILENO) < 0 || ::dup2(out[1], STDOUT_FILENO) < 0)
+                ::_exit(126);
+            ::execvp(cargv[0], cargv.data()); // a name with '/' is a path
+            ::_exit(127);
+        }
+        const int e = errno;
+        ::close(in[0]);
+        ::close(out[1]);
+        if (pid < 0)
+        {
+            ::close(in[1]);
+            ::close(out[0]);
+            errno = e;
+            return false;
+        }
+        state_->pid = pid;
+        state_->in = in[1];
+        state_->out = out[0];
+        return true;
+    }
+
+    bool PipedChild::write(const std::string &data)
+    {
+        std::lock_guard<std::mutex> lk(state_->mu);
+        std::size_t done = 0;
+        while (done < data.size())
+        {
+            if (state_->in < 0)
+                return false;
+            const ssize_t n = ::write(state_->in, data.data() + done, data.size() - done);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                return false;
+            done += static_cast<std::size_t>(n);
+        }
+        return true;
+    }
+
+    void PipedChild::close_input()
+    {
+        std::lock_guard<std::mutex> lk(state_->mu);
+        if (state_->in >= 0)
+            ::close(state_->in);
+        state_->in = -1;
+    }
+
+    std::string PipedChild::read_all(std::size_t max)
+    {
+        std::string all;
+        char buf[4096];
+        while (state_->out >= 0 && all.size() < max)
+        {
+            const ssize_t n = ::read(state_->out, buf, std::min(sizeof(buf), max - all.size()));
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            all.append(buf, static_cast<std::size_t>(n));
+        }
+        return all;
     }
 
     bool run_internal_command(int /*argc*/, char ** /*argv*/, int & /*exit_code*/)
